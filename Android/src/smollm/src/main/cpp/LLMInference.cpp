@@ -123,14 +123,36 @@ LLMInference::loadModel(const char *model_path, float minP, float temperature, f
         mkdir(_cacheDirectory.c_str(), 0700);
         struct stat modelStat{};
         if (stat(model_path, &modelStat) == 0) {
-            std::ostringstream identity;
-            identity << "box-llama-kv-v2|" << model_path << '|'
-                     << modelStat.st_dev << '|' << modelStat.st_ino << '|'
-                     << modelStat.st_size << '|' << modelStat.st_mtime << '|'
-                     << llama_n_ctx(_ctx) << '|' << _nBatch << '|' << nThreads << '|'
-                     << (_chatTemplate == nullptr ? "" : _chatTemplate) << '|'
-                     << _assistantRole;
-            _cacheIdentity = identity.str();
+            // A small head/tail content fingerprint catches replacements even when
+            // a model is copied over a file with preserved size and timestamp.
+            std::ifstream modelFile(model_path, std::ios::binary);
+            if (modelFile) {
+                std::vector<char> sample(64 * 1024);
+                unsigned long long sampleHash = 1469598103934665603ULL;
+                auto hashSample = [&sampleHash](const char *bytes, std::streamsize count) {
+                    for (std::streamsize i = 0; i < count; ++i) {
+                        sampleHash ^= static_cast<unsigned char>(bytes[i]);
+                        sampleHash *= 1099511628211ULL;
+                    }
+                };
+                modelFile.read(sample.data(), static_cast<std::streamsize>(sample.size()));
+                hashSample(sample.data(), modelFile.gcount());
+                modelFile.clear();
+                const off_t tailOffset = std::max<off_t>(
+                    0, modelStat.st_size - static_cast<off_t>(sample.size()));
+                modelFile.seekg(tailOffset, std::ios::beg);
+                modelFile.read(sample.data(), static_cast<std::streamsize>(sample.size()));
+                hashSample(sample.data(), modelFile.gcount());
+
+                std::ostringstream identity;
+                identity << "box-llama-kv-v3|llama.cpp@408225bb1a63faef725685515cfe583fcc964d09|"
+                         << model_path << '|' << modelStat.st_dev << '|' << modelStat.st_ino << '|'
+                         << modelStat.st_size << '|' << modelStat.st_mtime << '|' << sampleHash << '|'
+                         << llama_n_ctx(_ctx) << '|' << _nBatch << '|' << nThreads << '|'
+                         << (_chatTemplate == nullptr ? "" : _chatTemplate) << '|'
+                         << _assistantRole;
+                _cacheIdentity = identity.str();
+            }
         }
     }
 }
