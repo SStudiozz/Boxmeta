@@ -53,10 +53,12 @@ object MobileMoEModelHelper : LlmModelHelper {
                     engines[model.name] = engine
                 }
                 model.instance = engine
-                onDone("")
+                withContext(Dispatchers.Main) { onDone("") }
             } catch (error: Throwable) {
                 Log.e(TAG, "MobileMoE initialization failed", error)
-                onDone(error.message ?: "MobileMoE initialization failed")
+                withContext(Dispatchers.Main) {
+                    onDone(error.message ?: "MobileMoE initialization failed")
+                }
             }
         }
     }
