@@ -46,6 +46,7 @@ data class ConfigKey(val id: String, val label: String)
 
 object ConfigKeys {
   val MAX_TOKENS = ConfigKey("max_tokens", "Max tokens")
+  val MAX_BATCH_SIZE = ConfigKey("max_batch_size", "Maximum prompt batch size")
   val TOPK = ConfigKey("topk", "TopK")
   val TOPP = ConfigKey("topp", "TopP")
   val TEMPERATURE = ConfigKey("temperature", "Temperature")
