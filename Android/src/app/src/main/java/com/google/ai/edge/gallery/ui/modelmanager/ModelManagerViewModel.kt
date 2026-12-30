@@ -350,7 +350,12 @@ constructor(
 
   fun deleteModel(model: Model) {
     if (model.imported) {
-      deleteFilesFromImportDir(model.downloadFileName)
+      if (model.downloadFileName.endsWith("/model.pte")) {
+        val bundleDirName = model.name.removeSuffix(".pte")
+        File(context.getExternalFilesDir(null), "$IMPORTS_DIR/$bundleDirName").deleteRecursively()
+      } else {
+        deleteFilesFromImportDir(model.downloadFileName)
+      }
     } else {
       deleteDirFromExternalFilesDir(model.normalizedName)
     }
@@ -1278,7 +1283,12 @@ constructor(
         url = "",
         configs = configs,
         sizeInBytes = info.fileSize,
-        downloadFileName = "$IMPORTS_DIR/${info.fileName}",
+        downloadFileName =
+          if (info.fileName.endsWith(".pte", ignoreCase = true)) {
+            "$IMPORTS_DIR/${info.fileName.removeSuffix(".pte")}/model.pte"
+          } else {
+            "$IMPORTS_DIR/${info.fileName}"
+          },
         showBenchmarkButton = false,
         showRunAgainButton = false,
         imported = true,
