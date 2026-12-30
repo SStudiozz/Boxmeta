@@ -57,7 +57,7 @@ object MobileMoEModelHelper : LlmModelHelper {
                     engines.remove(model.name).also { model.instance = null }
                 }
                 previous?.let {
-                    withContext(Dispatchers.IO) {
+                    withContext(NonCancellable + Dispatchers.IO) {
                         it.stop()
                         it.close()
                     }
@@ -65,7 +65,11 @@ object MobileMoEModelHelper : LlmModelHelper {
                 val engine = withContext(Dispatchers.IO) {
                     val modelPath = model.getPath(context)
                     val tokenizerDirectory = MobileMoEEngine.validateFiles(modelPath)
-                    MobileMoEEngine(modelPath, tokenizerDirectory, configuredThreads, systemPrompt)
+                    val created = MobileMoEEngine(modelPath, tokenizerDirectory, configuredThreads, systemPrompt)
+                    // Retain ownership before returning from withContext; cancellation while
+                    // dispatching back must not orphan a native runner.
+                    candidate = created
+                    created
                 }
                 candidate = engine
                 synchronized(engines) { engines[model.name] = engine }
