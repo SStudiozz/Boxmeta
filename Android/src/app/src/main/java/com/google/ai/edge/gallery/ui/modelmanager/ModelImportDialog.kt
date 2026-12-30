@@ -90,6 +90,7 @@ import java.nio.charset.StandardCharsets
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private const val TAG = "AGModelImportDialog"
 
@@ -457,7 +458,9 @@ private fun importModel(
             val now = System.currentTimeMillis()
             if (now - lastSetProgressTs > 200 && fileSize > 0L) {
               lastSetProgressTs = now
-              onProgress(importedBytes.toFloat() / fileSize.toFloat())
+              withContext(Dispatchers.Main) {
+                onProgress(importedBytes.toFloat() / fileSize.toFloat())
+              }
             }
           }
         }
@@ -490,12 +493,16 @@ private fun importModel(
       }
 
       Log.d(TAG, "model import done")
-      onProgress(1f)
-      onDone()
+      withContext(Dispatchers.Main) {
+        onProgress(1f)
+        onDone()
+      }
     } catch (error: Exception) {
       partialBundleDir?.deleteRecursively()
       Log.e(TAG, "Model import failed", error)
-      onError(error.message ?: "Failed to import model")
+      withContext(Dispatchers.Main) {
+        onError(error.message ?: "Failed to import model")
+      }
     }
   }
 }
