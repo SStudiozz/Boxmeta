@@ -617,15 +617,20 @@ constructor(
     // Create model.
     val model = createModelFromImportedModelInfo(info = info)
 
+    val isMobileMoE = info.fileName.endsWith(".pte", ignoreCase = true)
     val setOfTasks =
-      mutableSetOf(
-        BuiltInTaskId.LLM_CHAT,
-        BuiltInTaskId.LLM_ASK_IMAGE,
-        BuiltInTaskId.LLM_ASK_AUDIO,
-        BuiltInTaskId.LLM_PROMPT_LAB,
-        BuiltInTaskId.LLM_MOBILE_ACTIONS,
-        BuiltInTaskId.LLM_AGENT_CHAT,
-      )
+      if (isMobileMoE) {
+        mutableSetOf(BuiltInTaskId.LLM_CHAT, BuiltInTaskId.LLM_PROMPT_LAB)
+      } else {
+        mutableSetOf(
+          BuiltInTaskId.LLM_CHAT,
+          BuiltInTaskId.LLM_ASK_IMAGE,
+          BuiltInTaskId.LLM_ASK_AUDIO,
+          BuiltInTaskId.LLM_PROMPT_LAB,
+          BuiltInTaskId.LLM_MOBILE_ACTIONS,
+          BuiltInTaskId.LLM_AGENT_CHAT,
+        )
+      }
     for (task in getTasksByIds(ids = setOfTasks)) {
       // Remove duplicated imported model if existed.
       val modelIndex = task.models.indexOfFirst { info.fileName == it.name && it.imported }
@@ -1188,7 +1193,9 @@ constructor(
       // Add to task.
       tasks.get(key = BuiltInTaskId.LLM_CHAT)?.models?.add(model)
       tasks.get(key = BuiltInTaskId.LLM_PROMPT_LAB)?.models?.add(model)
-      tasks.get(key = BuiltInTaskId.LLM_AGENT_CHAT)?.models?.add(model)
+      if (!importedModel.fileName.endsWith(".pte", ignoreCase = true)) {
+        tasks.get(key = BuiltInTaskId.LLM_AGENT_CHAT)?.models?.add(model)
+      }
       if (model.llmSupportImage) {
         tasks.get(key = BuiltInTaskId.LLM_ASK_IMAGE)?.models?.add(model)
       }
