@@ -1266,7 +1266,7 @@ constructor(
         NumberSliderConfig(
           key = ConfigKeys.MAX_BATCH_SIZE,
           sliderMin = 32f,
-          sliderMax = 2048f,
+          sliderMax = 4096f,
           defaultValue = 512f,
           valueType = ValueType.INT,
         )
