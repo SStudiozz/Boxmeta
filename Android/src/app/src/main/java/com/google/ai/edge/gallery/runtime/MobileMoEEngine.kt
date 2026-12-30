@@ -31,7 +31,11 @@ internal class MobileMoEEngine(
             temperature,
             MobileMoEBridge.TokenCallback(onToken),
         )
-        check(status >= 0) { "MobileMoE generation failed" }
+        if (status < 0) {
+            bridge.nativeReset(handle)
+            firstTurn = true
+            error("MobileMoE generation failed")
+        }
         if (status == 1) {
             firstTurn = true
             return false
