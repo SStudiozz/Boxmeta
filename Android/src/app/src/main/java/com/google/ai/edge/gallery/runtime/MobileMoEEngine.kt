@@ -36,7 +36,6 @@ internal class MobileMoEEngine(
         temperature: Float,
         onToken: (String) -> Unit,
     ): MobileMoEGenerationOutcome {
-        if (stopRequested) return MobileMoEGenerationOutcome.STOPPED
         val currentHandle = handle
         check(currentHandle != 0L) { "MobileMoE model is closed" }
         val prompt = MobileMoEChatPrompt.forUserMessage(input, firstTurn, systemPrompt)
@@ -54,6 +53,7 @@ internal class MobileMoEEngine(
         }
         val outcome = mobileMoEOutcomeForStatus(status)
         if (outcome == MobileMoEGenerationOutcome.STOPPED || stopRequested) {
+            if (stopRequested) runCatching { bridge.nativeReset(currentHandle) }
             firstTurn = true
             return MobileMoEGenerationOutcome.STOPPED
         }
