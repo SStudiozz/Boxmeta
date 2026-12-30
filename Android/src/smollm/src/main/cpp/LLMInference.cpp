@@ -1,4 +1,5 @@
 #include "LLMInference.h"
+#include <chrono>
 #include <android/log.h>
 #include <cstring>
 #include <iomanip>
@@ -268,7 +269,11 @@ LLMInference::getContextSizeUsed() const {
 }
 
 void
-LLMInference::startCompletion(const char *query) {
+LLMInference::startCompletion(const char *query, int maxNewTokens) {
+    if (maxNewTokens < 1 || maxNewTokens > 4096) {
+        throw std::runtime_error("Maximum new tokens must be between 1 and 4096");
+    }
+    _maxNewTokens = maxNewTokens;
     if (!_storeChats) {
         // This mode is single-turn: discard both the formatted buffer and the
         // retained message strings so prior requests cannot leak into the prompt.
@@ -287,6 +292,9 @@ LLMInference::startCompletion(const char *query) {
     _response.clear();
     _cacheResponseTokens.clear();
     _stopSequenceTail.clear();
+    _generationTokenCount = 0;
+    _generationLimitReached = false;
+    _pendingCompletionMarker.clear();
     
     std::string queryString(query);
     if (queryString.find("<turn|") != std::string::npos || queryString.find("<start_of_turn>") != std::string::npos) {
@@ -568,7 +576,18 @@ LLMInference::completionLoop() {
         addChatMessage(_response.c_str(), "assistant");
         _response.clear();
         _cacheResponseTokens.clear();
+        _stopSequenceTail.clear();
         return "[EOG]";
+    }
+
+    if (_generationLimitReached) {
+        // Commit the partial answer before returning a private, non-rendered status.
+        addChatMessage(_response.c_str(), "assistant");
+        _response.clear();
+        _cacheResponseTokens.clear();
+        _stopSequenceTail.clear();
+        _generationLimitReached = false;
+        return "[LIMIT]";
     }
 
     int64_t generationStart = 0;
@@ -635,7 +654,8 @@ LLMInference::completionLoop() {
     // Search only the rolling suffix plus this token piece. The previous
     // cumulative concatenation rescanned all generated text per token.
     static const std::vector<std::string> stop_sequences = {
-        "<turn|", "<|turn_end|>", "<turn_end|>", "<start_of_turn>", "<end_of_turn>", "###", "System instruction:"
+        "<turn|", "<|turn_end|>", "<turn_end|>", "<start_of_turn>", "<end_of_turn>",
+        "<|im_end|>", "<|eot_id|>", "<|endoftext|>", "<|im_start|>", "</s>", "###", "System instruction:"
     };
     static const size_t max_stop_length = []() {
         size_t length = 0;
@@ -673,6 +693,10 @@ LLMInference::completionLoop() {
         _responseGenerationTime += (end - generationStart);
     }
     _responseNumTokens += 1;
+    ++_generationTokenCount;
+    if (_generationTokenCount >= _maxNewTokens) {
+        _generationLimitReached = true;
+    }
     _cacheResponseTokens += piece;
 
     // Queue the sampled token for the next decode step. Do not exceed n_ctx;
@@ -695,6 +719,43 @@ LLMInference::completionLoop() {
     return "";
 }
 
+std::string
+LLMInference::completionBatch(int maxTokens) {
+    if (maxTokens < 1 || maxTokens > 8) {
+        throw std::runtime_error("Completion batch must be between 1 and 8 tokens");
+    }
+    if (!_pendingCompletionMarker.empty()) {
+        std::string marker = _pendingCompletionMarker;
+        _pendingCompletionMarker.clear();
+        return marker;
+    }
+
+    const int startingTokenCount = _responseNumTokens;
+    const auto batchStart = std::chrono::steady_clock::now();
+    std::string output;
+    while (_responseNumTokens - startingTokenCount < maxTokens) {
+        std::string piece = completionLoop();
+        if (piece == "[EOG]" || piece == "[LIMIT]") {
+            if (output.empty()) return piece;
+            _pendingCompletionMarker = piece;
+            return output;
+        }
+        output += piece;
+        // Do not hold UI output behind multiple slow token decodes. Fast devices
+        // batch up to maxTokens; slow devices return after ~33 ms or one token.
+        if (_responseNumTokens > startingTokenCount &&
+            std::chrono::steady_clock::now() - batchStart >= std::chrono::milliseconds(33)) {
+            break;
+        }
+    }
+    return output;
+}
+
+int
+LLMInference::getResponseTokenCount() const {
+    return _responseNumTokens;
+}
+
 void
 LLMInference::stopCompletion() {
     if (_storeChats && !_response.empty()) {
@@ -703,6 +764,7 @@ LLMInference::stopCompletion() {
     _response.clear();
     _cacheResponseTokens.clear();
     _stopSequenceTail.clear();
+    _pendingCompletionMarker.clear();
     if (_storeChats) savePersistentCache();
 }
 

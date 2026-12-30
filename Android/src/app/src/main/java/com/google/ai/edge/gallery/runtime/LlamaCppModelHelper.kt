@@ -210,16 +210,26 @@ object LlamaCppModelHelper : LlmModelHelper {
             Log.w(TAG, "Image input not supported with llama.cpp engine, ignoring ${images.size} images")
         }
 
+        val maxOutputTokens = model.getIntConfigValue(
+            ConfigKeys.MAX_TOKENS, model.llmMaxToken
+        ).coerceIn(1, 4096)
+
         engine.generateResponse(
             query = input,
+            maxNewTokens = maxOutputTokens,
+            continuationTokens = 15,
             onToken = { partialResponse ->
                 resultListener(partialResponse, false, null)
             },
             onComplete = { result ->
                 Log.i(
                     TAG,
-                    "GGUF speed: prefill %.2f tok/s, decode %.2f tok/s".format(
-                        result.promptPrefillTokensPerSecond, result.tokensPerSecond
+                    "GGUF speed: prefill %.2f tok/s, decode %.2f tok/s, outputTokens=%d, continuation=%s, capped=%s".format(
+                        result.promptPrefillTokensPerSecond,
+                        result.tokensPerSecond,
+                        result.generatedTokens,
+                        result.continuationAttempted,
+                        result.tokenLimitReached,
                     )
                 )
                 resultListener("", true, null)

@@ -22,8 +22,10 @@ public:
     void clearPersistentCacheForSession(const char *sessionId);
     void clearAllPersistentCache();
     int getContextSizeUsed() const;
-    void startCompletion(const char *query);
+    void startCompletion(const char *query, int maxNewTokens);
     std::string completionLoop();
+    std::string completionBatch(int maxTokens);
+    int getResponseTokenCount() const;
     void stopCompletion();
     std::string benchModel(int pp, int tg, int pl, int nr);
     ~LLMInference();
@@ -57,6 +59,10 @@ private:
     llama_pos _nextTokenPosition = 0;
     bool _promptPrefillComplete = false;
     bool _contextLimitReached = false;
+    int _maxNewTokens = 4096;
+    int _generationTokenCount = 0;
+    bool _generationLimitReached = false;
+    std::string _pendingCompletionMarker;
     std::string _cacheDirectory;
     std::string _cacheFilePath;
     std::string _activeCacheFilePath;

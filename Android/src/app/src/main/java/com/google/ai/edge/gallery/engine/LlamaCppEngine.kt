@@ -2,6 +2,7 @@ package com.google.ai.edge.gallery.engine
 
 import com.jegly.offlineLLM.smollm.SmolLM
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.Dispatchers
@@ -50,6 +51,9 @@ class LlamaCppEngine {
         val durationSeconds: Int,
         val contextLengthUsed: Int,
         val promptPrefillTokensPerSecond: Float = 0f,
+        val continuationAttempted: Boolean = false,
+        val tokenLimitReached: Boolean = false,
+        val generatedTokens: Int = 0,
     )
 
     fun loadModel(
@@ -86,11 +90,13 @@ class LlamaCppEngine {
                         onSuccess()
                     }
                 } catch (e: CancellationException) {
+                    withContext(NonCancellable + Dispatchers.IO) { runCatching { instance.close() } }
+                    isModelLoaded.set(false)
                     throw e
                 } catch (e: Exception) {
-                    withContext(Dispatchers.Main) {
-                        onError(e)
-                    }
+                    withContext(NonCancellable + Dispatchers.IO) { runCatching { instance.close() } }
+                    isModelLoaded.set(false)
+                    withContext(Dispatchers.Main) { onError(e) }
                 }
             }
         }
@@ -156,8 +162,11 @@ class LlamaCppEngine {
                     isModelLoaded.set(true)
                     withContext(Dispatchers.Main) { onSuccess() }
                 } catch (e: CancellationException) {
+                    withContext(NonCancellable + Dispatchers.IO) { runCatching { instance.close() } }
+                    isModelLoaded.set(false)
                     throw e
                 } catch (e: Exception) {
+                    withContext(NonCancellable + Dispatchers.IO) { runCatching { instance.close() } }
                     isModelLoaded.set(false)
                     withContext(Dispatchers.Main) { onError(e) }
                 }
@@ -167,6 +176,8 @@ class LlamaCppEngine {
 
     fun generateResponse(
         query: String,
+        maxNewTokens: Int = 4096,
+        continuationTokens: Int = 15,
         onToken: (String) -> Unit,
         onComplete: (GenerationResult) -> Unit,
         onCancelled: () -> Unit,
@@ -192,11 +203,21 @@ class LlamaCppEngine {
                     val stopSequences = listOf(
                         "<|im_end|>",
                         "<|eot_id|>",
+                        "<|eot|>",
+                        "<|end_of_turn|>",
                         "<|endoftext|>",
+                        "<|eos|>",
+                        "</s>",
                         "<|im_start|>",
                     )
                     val longestStopSequence = stopSequences.maxOf { it.length }
                     var shouldStop = false
+                    var continuationAttempted = false
+                    var tokenLimitReached = false
+                    var totalGeneratedTokens = 0
+                    var totalDecodeSeconds = 0.0
+                    var decodeTokensPerSecond = 0f
+                    var prefillTokensPerSecond = 0f
 
                     suspend fun flushPending(final: Boolean) {
                         val displayResponse = cleanModelOutput(fullResponse.toString(), isFinal = final)
@@ -210,8 +231,8 @@ class LlamaCppEngine {
                         lastFlushNanos = System.nanoTime()
                     }
 
-                    val duration = measureTime {
-                        instance.getResponseAsFlow(query)
+                    suspend fun runGenerationPass(prompt: String, tokenBudget: Int) {
+                        instance.getResponseAsFlow(prompt, tokenBudget)
                             .takeWhile { !shouldStop }
                             .collect { piece ->
                                 val previousLength = fullResponse.length
@@ -225,14 +246,45 @@ class LlamaCppEngine {
                                     shouldStop = true
                                     return@collect
                                 }
-
-                                // Batch UI updates to ~30 Hz instead of switching to Main per token.
                                 val now = System.nanoTime()
                                 val unflushedChars = fullResponse.length - lastDisplayed.length
                                 if (now - lastFlushNanos >= 33_000_000L || unflushedChars >= 64) {
                                     flushPending(final = false)
                                 }
                             }
+                    }
+
+                    val duration = measureTime {
+                        runGenerationPass(query, maxNewTokens.coerceIn(1, 4096))
+                        var passTokens = instance.getResponseTokenCount()
+                        var passRate = instance.getResponseGenerationSpeed()
+                        totalGeneratedTokens = passTokens
+                        if (passTokens > 0 && passRate > 0f) {
+                            totalDecodeSeconds += passTokens.toDouble() / passRate.toDouble()
+                        }
+                        prefillTokensPerSecond = instance.getPromptProcessingSpeed()
+
+                        if (!shouldStop && instance.didReachGenerationLimit()) {
+                            continuationAttempted = continuationTokens > 0
+                            if (continuationAttempted) {
+                                runGenerationPass(
+                                    "Continue the previous answer exactly where it stopped. Do not repeat earlier text or add an introduction. Finish the current thought.",
+                                    continuationTokens.coerceIn(1, 15),
+                                )
+                                tokenLimitReached = instance.didReachGenerationLimit()
+                                passTokens = instance.getResponseTokenCount()
+                                passRate = instance.getResponseGenerationSpeed()
+                                totalGeneratedTokens += passTokens
+                                if (passTokens > 0 && passRate > 0f) {
+                                    totalDecodeSeconds += passTokens.toDouble() / passRate.toDouble()
+                                }
+                            } else {
+                                tokenLimitReached = true
+                            }
+                        }
+                        decodeTokensPerSecond = if (totalGeneratedTokens > 0 && totalDecodeSeconds > 0.0) {
+                            (totalGeneratedTokens.toDouble() / totalDecodeSeconds).toFloat()
+                        } else passRate
                     }
 
                     flushPending(final = true)
@@ -246,10 +298,13 @@ class LlamaCppEngine {
                         onComplete(
                             GenerationResult(
                                 response = finalResponse,
-                                tokensPerSecond = instance.getResponseGenerationSpeed(),
+                                tokensPerSecond = decodeTokensPerSecond,
                                 durationSeconds = duration.inWholeSeconds.toInt(),
                                 contextLengthUsed = instance.getContextLengthUsed(),
-                                promptPrefillTokensPerSecond = instance.getPromptProcessingSpeed(),
+                                promptPrefillTokensPerSecond = prefillTokensPerSecond,
+                                continuationAttempted = continuationAttempted,
+                                tokenLimitReached = tokenLimitReached,
+                                generatedTokens = totalGeneratedTokens,
                             )
                         )
                     }
@@ -271,6 +326,9 @@ class LlamaCppEngine {
             .replace("<|im_end|>", "")
             .replace("<|endoftext|>", "")
             .replace("<|eot_id|>", "")
+            .replace("<|eot|>", "")
+            .replace("<|eos|>", "")
+            .replace("</s>", "")
             // Thinking blocks
             .replace(Regex("<think>.*?</think>", RegexOption.DOT_MATCHES_ALL), "")
             .replace(Regex("<think>.*", RegexOption.DOT_MATCHES_ALL), "")

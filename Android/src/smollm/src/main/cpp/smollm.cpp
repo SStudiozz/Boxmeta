@@ -120,6 +120,13 @@ Java_com_jegly_offlineLLM_smollm_SmolLM_getResponseGenerationSpeed(JNIEnv* env, 
     return llmInference->getResponseGenerationTime();
 }
 
+extern "C" JNIEXPORT jint JNICALL
+Java_com_jegly_offlineLLM_smollm_SmolLM_getResponseTokenCount(
+        JNIEnv*, jobject, jlong modelPtr) {
+    auto* llmInference = reinterpret_cast<LLMInference*>(modelPtr);
+    return llmInference == nullptr ? 0 : llmInference->getResponseTokenCount();
+}
+
 extern "C" JNIEXPORT jfloat JNICALL
 Java_com_jegly_offlineLLM_smollm_SmolLM_getPromptProcessingSpeed(
         JNIEnv*, jobject, jlong modelPtr) {
@@ -140,18 +147,32 @@ Java_com_jegly_offlineLLM_smollm_SmolLM_close(JNIEnv* env, jobject thiz, jlong m
 }
 
 extern "C" JNIEXPORT void JNICALL
-Java_com_jegly_offlineLLM_smollm_SmolLM_startCompletion(JNIEnv* env, jobject thiz, jlong modelPtr, jstring prompt) {
+Java_com_jegly_offlineLLM_smollm_SmolLM_startCompletion(
+        JNIEnv* env, jobject thiz, jlong modelPtr, jstring prompt, jint maxNewTokens) {
     jboolean    isCopy       = true;
     const char* promptCstr   = env->GetStringUTFChars(prompt, &isCopy);
     auto*       llmInference = reinterpret_cast<LLMInference*>(modelPtr);
     try {
-        llmInference->startCompletion(promptCstr);
+        llmInference->startCompletion(promptCstr, static_cast<int>(maxNewTokens));
     } catch (std::exception& error) {
         env->ReleaseStringUTFChars(prompt, promptCstr);
         env->ThrowNew(env->FindClass("java/lang/IllegalStateException"), error.what());
         return;
     }
     env->ReleaseStringUTFChars(prompt, promptCstr);
+}
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_com_jegly_offlineLLM_smollm_SmolLM_completionBatch(
+        JNIEnv* env, jobject, jlong modelPtr, jint maxTokens) {
+    auto* llmInference = reinterpret_cast<LLMInference*>(modelPtr);
+    try {
+        std::string response = llmInference->completionBatch(static_cast<int>(maxTokens));
+        return env->NewStringUTF(response.c_str());
+    } catch (std::exception& error) {
+        env->ThrowNew(env->FindClass("java/lang/IllegalStateException"), error.what());
+        return nullptr;
+    }
 }
 
 extern "C" JNIEXPORT jstring JNICALL

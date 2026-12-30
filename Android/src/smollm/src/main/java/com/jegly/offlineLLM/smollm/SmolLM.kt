@@ -1,5 +1,6 @@
 package com.jegly.offlineLLM.smollm
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
@@ -14,7 +15,8 @@ class SmolLM {
         }
     }
 
-    private var nativePtr = 0L
+    @Volatile private var nativePtr = 0L
+    @Volatile private var lastGenerationLimitReached = false
     private var cacheSessionId: String? = null
     private var cacheNamespace: String? = null
 
@@ -42,31 +44,44 @@ class SmolLM {
             "{% for message in messages %}{% if loop.first and messages[0]['role'] != 'system' %}{{ '<|im_start|>system You are a helpful AI assistant.<|im_end|> ' }}{% endif %}{{'<|im_start|>' + message['role'] + ' ' + message['content'] + '<|im_end|>' + ' '}}{% endfor %}{% if add_generation_prompt %}{{ '<|im_start|>assistant ' }}{% endif %}"
     }
 
-    suspend fun load(modelPath: String, params: InferenceParams = InferenceParams()) =
-        withContext(Dispatchers.IO) {
-            val ggufReader = GGUFReader()
-            ggufReader.load(modelPath)
-            val modelContextSize = ggufReader.getContextSize() ?: DefaultParams.CONTEXT_SIZE
-            val modelChatTemplate = ggufReader.getChatTemplate() ?: DefaultParams.CHAT_TEMPLATE
-            cacheNamespace = params.persistentCacheNamespace
-            nativePtr = loadModel(
-                modelPath,
-                params.minP,
-                params.temperature,
-                params.topP,
-                params.topK,
-                params.repeatPenalty,
-                params.storeChats,
-                params.contextSize ?: modelContextSize,
-                params.maxBatchSize,
-                params.chatTemplate ?: modelChatTemplate,
-                params.numThreads,
-                params.numThreadsBatch,
-                params.useMmap,
-                params.useMlock,
-                params.cacheDirectory ?: "",
-            )
+    suspend fun load(modelPath: String, params: InferenceParams = InferenceParams()) {
+        var loadedPointer = 0L
+        try {
+            withContext(Dispatchers.IO) {
+                if (nativePtr != 0L) {
+                    close(nativePtr)
+                    nativePtr = 0L
+                }
+                val ggufReader = GGUFReader()
+                ggufReader.load(modelPath)
+                val modelContextSize = ggufReader.getContextSize() ?: DefaultParams.CONTEXT_SIZE
+                val modelChatTemplate = ggufReader.getChatTemplate() ?: DefaultParams.CHAT_TEMPLATE
+                cacheNamespace = params.persistentCacheNamespace
+                loadedPointer = loadModel(
+                    modelPath,
+                    params.minP,
+                    params.temperature,
+                    params.topP,
+                    params.topK,
+                    params.repeatPenalty,
+                    params.storeChats,
+                    params.contextSize ?: modelContextSize,
+                    params.maxBatchSize,
+                    params.chatTemplate ?: modelChatTemplate,
+                    params.numThreads,
+                    params.numThreadsBatch,
+                    params.useMmap,
+                    params.useMlock,
+                    params.cacheDirectory ?: "",
+                )
+                check(loadedPointer != 0L) { "Native llama.cpp returned an empty model handle" }
+            }
+            nativePtr = loadedPointer
+        } catch (cancelled: CancellationException) {
+            if (loadedPointer != 0L) runCatching { close(loadedPointer) }
+            throw cancelled
         }
+    }
 
     /**
      * Generic method to add a message with a specific role.
@@ -117,34 +132,47 @@ class SmolLM {
         return getContextSizeUsed(nativePtr)
     }
 
-    fun getResponseAsFlow(query: String): Flow<String> = flow {
+    fun getResponseTokenCount(): Int {
         verifyHandle()
+        return getResponseTokenCount(nativePtr)
+    }
+
+    fun didReachGenerationLimit(): Boolean = lastGenerationLimitReached
+
+    fun getResponseAsFlow(query: String, maxNewTokens: Int = 4096): Flow<String> = flow {
+        verifyHandle()
+        require(maxNewTokens in 1..4096) { "Maximum new tokens must be between 1 and 4096" }
+        lastGenerationLimitReached = false
         var started = false
         try {
-            startCompletion(nativePtr, query)
+            startCompletion(nativePtr, query, maxNewTokens)
             started = true
-            var piece = completionLoop(nativePtr)
-            while (piece != "[EOG]") {
-                emit(piece)
-                piece = completionLoop(nativePtr)
+            var piece = completionBatch(nativePtr, 4)
+            while (piece != "[EOG]" && piece != "[LIMIT]") {
+                if (piece.isNotEmpty()) emit(piece)
+                piece = completionBatch(nativePtr, 4)
             }
+            lastGenerationLimitReached = piece == "[LIMIT]"
         } finally {
             if (started && nativePtr != 0L) stopCompletion(nativePtr)
         }
     }
 
-    fun getResponse(query: String): String {
+    fun getResponse(query: String, maxNewTokens: Int = 4096): String {
         verifyHandle()
+        require(maxNewTokens in 1..4096) { "Maximum new tokens must be between 1 and 4096" }
+        lastGenerationLimitReached = false
         val response = StringBuilder()
         var started = false
         try {
-            startCompletion(nativePtr, query)
+            startCompletion(nativePtr, query, maxNewTokens)
             started = true
-            var piece = completionLoop(nativePtr)
-            while (piece != "[EOG]") {
+            var piece = completionBatch(nativePtr, 4)
+            while (piece != "[EOG]" && piece != "[LIMIT]") {
                 response.append(piece)
-                piece = completionLoop(nativePtr)
+                piece = completionBatch(nativePtr, 4)
             }
+            lastGenerationLimitReached = piece == "[LIMIT]"
         } finally {
             if (started && nativePtr != 0L) stopCompletion(nativePtr)
         }
@@ -198,8 +226,10 @@ class SmolLM {
     private external fun getResponseGenerationSpeed(modelPtr: Long): Float
     private external fun getPromptProcessingSpeed(modelPtr: Long): Float
     private external fun getContextSizeUsed(modelPtr: Long): Int
+    private external fun getResponseTokenCount(modelPtr: Long): Int
     private external fun close(modelPtr: Long)
-    private external fun startCompletion(modelPtr: Long, prompt: String)
+    private external fun startCompletion(modelPtr: Long, prompt: String, maxNewTokens: Int)
+    private external fun completionBatch(modelPtr: Long, maxTokens: Int): String
     private external fun completionLoop(modelPtr: Long): String
     private external fun stopCompletion(modelPtr: Long)
     private external fun benchModel(modelPtr: Long, pp: Int, tg: Int, pl: Int, nr: Int): String
