@@ -77,7 +77,7 @@ jobs:
           ANDROID_NDK_ROOT: /usr/local/lib/android/sdk/ndk/27.2.12479018
         run: |
           chmod +x ./gradlew
-          ./gradlew --no-daemon --stacktrace :app:assembleDebug
+          ./gradlew --no-daemon --stacktrace :app:testDebugUnitTest :app:assembleDebug
 
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
