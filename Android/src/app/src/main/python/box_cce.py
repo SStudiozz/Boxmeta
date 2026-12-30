@@ -9,7 +9,7 @@ from cce_core.engine import CCEEngine
 from cce_core.ingestion import tokenizer
 
 
-def compact_json(messages_json, query, cache_root, budget=2048):
+def compact_json(messages_json, query, cache_root, budget=4096):
     messages = json.loads(messages_json)
     system_messages = [m for m in messages if m.get("role") == "system"]
     turns = [m for m in messages if m.get("role") in ("user", "assistant", "tool")]
