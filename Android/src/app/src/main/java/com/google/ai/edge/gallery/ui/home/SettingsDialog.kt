@@ -132,7 +132,10 @@ fun SettingsDialog(
   var showClearKvCacheDialog by remember { mutableStateOf(false) }
   var clearingKvCache by remember { mutableStateOf(false) }
   val settingsScope = rememberCoroutineScope()
-  LaunchedEffect(context) {\n    kvCacheStats = withContext(Dispatchers.IO) { KvCacheManager.getStats(context) }\n  }\n
+  LaunchedEffect(context) {
+    kvCacheStats = withContext(Dispatchers.IO) { KvCacheManager.getStats(context) }
+  }
+
   Dialog(onDismissRequest = onDismissed) {
     val focusManager = LocalFocusManager.current
     Card(
@@ -707,8 +710,12 @@ private fun BiometricEncryptionSection(context: Context) {
             text = {
                 Text(
                     "Your database key will be encrypted with your biometrics. " +
-                    "If you change or remove your biometrics, you will lose access to your chat history.\n\n" +
-                    "Biometric lock will be disabled automatically (database encryption already protects app access).\n\n" +
+                    "If you change or remove your biometrics, you will lose access to your chat history.
+
+" +
+                    "Biometric lock will be disabled automatically (database encryption already protects app access).
+
+" +
                     "Export important chats before enabling."
                 )
             },
