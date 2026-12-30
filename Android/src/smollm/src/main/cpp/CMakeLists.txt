@@ -59,10 +59,6 @@ function(build_library target_name)
             ${target_name}
             android log llama common
     )
-    if (BOX_ENABLE_RUST_BATCH_POLICY)
-        target_compile_definitions(${target_name} PRIVATE BOX_USE_RUST_BATCH_POLICY=1)
-        target_link_libraries(${target_name} box_batch_policy)
-    endif()
     target_link_options(
             ${target_name}
             PRIVATE
