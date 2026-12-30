@@ -7,13 +7,19 @@
 #include <cmath>
 #include <algorithm>
 
+#include <cstdint>
+
+#ifdef BOX_USE_RUST_BATCH_POLICY
+extern "C" uint32_t box_effective_batch_size(uint64_t context_size, uint32_t requested_max);
+#endif
+
 #define TAG "[offlineLLM-Cpp]"
 #define LOGi(...) __android_log_print(ANDROID_LOG_INFO, TAG, __VA_ARGS__)
 #define LOGe(...) __android_log_print(ANDROID_LOG_ERROR, TAG, __VA_ARGS__)
 
 void
 LLMInference::loadModel(const char *model_path, float minP, float temperature, float topP, int topK,
-                        float repeatPenalty, bool storeChats, long contextSize,
+                        float repeatPenalty, bool storeChats, long contextSize, int maxBatchSize,
                         const char *chatTemplate, int nThreads, bool useMmap, bool useMlock) {
     LOGi("loading model with"
          "\n\tmodel_path = %s"
@@ -43,10 +49,16 @@ LLMInference::loadModel(const char *model_path, float minP, float temperature, f
 
     llama_context_params ctx_params = llama_context_default_params();
     ctx_params.n_ctx = contextSize;
-    // Bound prompt-processing batches independently from the context window.
-    // Large contexts should not force equally large transient batches on mobile devices.
-    ctx_params.n_batch = static_cast<uint32_t>(std::min<long>(contextSize, 512L));
-    LOGi("llama batch size = %u", ctx_params.n_batch);
+    // User-configurable prompt batch cap, bounded independently from n_ctx.
+    // Keep a hard upper ceiling even if a stale or edited config requests more.
+#ifdef BOX_USE_RUST_BATCH_POLICY
+    ctx_params.n_batch = box_effective_batch_size(
+        static_cast<uint64_t>(contextSize), static_cast<uint32_t>(maxBatchSize));
+#else
+    const long safeBatchSize = std::clamp<long>(maxBatchSize, 32L, 4096L);
+    ctx_params.n_batch = static_cast<uint32_t>(std::min<long>(contextSize, safeBatchSize));
+#endif
+    LOGi("llama batch size = %u (requested max = %d)", ctx_params.n_batch, maxBatchSize);
     ctx_params.n_threads = nThreads;
     ctx_params.no_perf = true;
     _ctx = llama_init_from_model(_model, ctx_params);
