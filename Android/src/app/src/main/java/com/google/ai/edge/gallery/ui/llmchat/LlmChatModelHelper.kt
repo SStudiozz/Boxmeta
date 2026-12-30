@@ -223,6 +223,9 @@ object LlmChatModelHelper : LlmModelHelper {
       // Swap only after replacement is ready; a failed reset keeps the active conversation usable.
       val previous = instance.conversation
       instance.conversation = replacement
+      // A new conversation owns a fresh BenchmarkInfo; the executor stats were reset
+      // for its first decode, so discard the previous conversation's cumulative baseline.
+      instance.lastCumulativeDecodeTokens.set(0L)
       runCatching { previous.close() }
       Log.d(TAG, "Resetting done")
     } catch (e: Exception) {
