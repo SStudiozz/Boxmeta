@@ -15,7 +15,7 @@ class MobileMoEChatPromptTest {
     @Test
     fun laterTurnDoesNotRepeatBeginningOfText() {
         assertEquals(
-            "<|header_start|>user<|header_end|>\n\nFollow-up<|eot|><|header_start|>assistant<|header_end|>\n\n",
+            "<|eot|><|header_start|>user<|header_end|>\n\nFollow-up<|eot|><|header_start|>assistant<|header_end|>\n\n",
             MobileMoEChatPrompt.forUserMessage("Follow-up", isFirstTurn = false),
         )
     }
