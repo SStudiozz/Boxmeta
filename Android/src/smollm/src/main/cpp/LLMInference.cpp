@@ -699,6 +699,10 @@ LLMInference::~LLMInference() {
         delete _batch;
     }
     if (_sampler) llama_sampler_free(_sampler);
+    // llama_model_chat_template() and strdup() both return malloc-owned strings.
+    // Release the selected template when the inference object is destroyed.
+    free(const_cast<char *>(_chatTemplate));
+    _chatTemplate = nullptr;
 }
 
 std::string
