@@ -13,7 +13,6 @@
 [![stable-diffusion.cpp](https://img.shields.io/badge/stable--diffusion.cpp-GGUF-FFB86C.svg)](https://github.com/leejet/stable-diffusion.cpp)
 [![LiteRT](https://img.shields.io/badge/LiteRT-NPU-FF79C6.svg)](https://ai.google.dev/edge/litert)
 [![GGUF Import](https://img.shields.io/badge/GGUF-Import-50FA7B.svg)]()
-[![Google Tensor G6](https://img.shields.io/badge/Google%20Tensor%20G6-TPU%20(Pixel%2011)-FF79C6.svg)](https://store.google.com/gb/category/phones)
 [![MediaTek](https://img.shields.io/badge/MediaTek-NPU-FF79C6.svg)](https://www.mediatek.com/)
 [![Gemini Nano](https://img.shields.io/badge/Gemini%20Nano-ML%20Kit%20%C2%B7%20NPU-FF79C6.svg)](https://developers.google.com/ml-kit/language/gemini-nano)
 [![RAG](https://img.shields.io/badge/RAG-Retrieval%20Augmented-BD93F9.svg)](https://en.wikipedia.org/wiki/Retrieval-augmented_generation)
@@ -77,7 +76,7 @@
   > are tracked via GitHub tags. Use **Settings → Check for updates** to see if a
   > newer Box release is available.
   
-**Box is a security-hardened, feature rich fork of [Google AI Edge Gallery](https://github.com/google-ai-edge/gallery) — with on-device image generation (Bonsai Image 4B, FLUX.2 klein, Z-Image Turbo & iris-3b Turbo diffusion), Box Assist (spoken camera assistance for blind and low-vision users), AI image upscaling, face recognition, photo erase/inpainting, music & sound generation, voice mode (speech-to-speech AI chat), voice input, multilingual text-to-speech, document analysis and Q&A, vision AI, full GPU and Snapdragon/Tensor/MediaTek NPU acceleration, a hardened security posture (biometric lock, encrypted chat history, tap-jacking protection), llama.cpp support, and GGUF model import — and more**
+**Box is a security-hardened, feature rich fork of [Google AI Edge Gallery](https://github.com/google-ai-edge/gallery) — with on-device image generation (Bonsai Image 4B, FLUX.2 klein, Z-Image Turbo & iris-3b Turbo diffusion), Box Assist (spoken camera assistance for blind and low-vision users), AI image upscaling, face recognition, photo erase/inpainting, music & sound generation, voice mode (speech-to-speech AI chat), voice input, multilingual text-to-speech, document analysis and Q&A, vision AI, GPU acceleration where supported, retained MediaTek LiteRT dispatch, and CPU fallback, a hardened security posture (biometric lock, encrypted chat history, tap-jacking protection), llama.cpp support, and GGUF model import — and more**
 
 > [!IMPORTANT]
 >## Disclaimer
@@ -454,18 +453,9 @@ Enable an optional biometric lock from Settings. The app re-locks automatically 
 All conversations are stored in a SQLCipher-encrypted Room database. History persists across sessions and is resumable from the Chat History screen. Swipe to delete individual conversations, or wipe all at once.
 
 ### NPU / TPU Acceleration
-All Qualcomm Hexagon NPU variants (Snapdragon 8 Gen 2 / 8 Gen 3 / 8 Elite / newer), Google Tensor TPU (Pixel 10), and MediaTek NPU are bundled in a single APK — no separate builds per device. Select **NPU/TPU** in the model's accelerator dropdown; Box auto-detects the chip and loads the right runtime.
+This build retains the MediaTek LiteRT dispatch/compiler plugin and generic CPU/GPU paths. Qualcomm QNN/dispatch and Google Tensor dispatch payloads have been removed. Models that require those vendor runtimes cannot use those NPU paths in this build.
 
-> **Note:** As of v3.1.0, dedicated NPU/TPU model builds run on the neural engine — **Gemma 4 E2B / Gemma 3 1B on the Google Tensor G5 (Pixel 10)** and, as of v3.3.5, **on the Google Tensor G6 (Pixel 11)**; **Gemma 3 1B & Gemma 3 270M on Snapdragon (SM8550 → SM8850) and MediaTek Dimensity (MT6989–MT6993)**; and **Gemma 3n E2B / Qwen3 0.6B on MediaTek Dimensity**. These are SoC-specific compiled `.litertlm` files that download automatically on matching hardware. The universal **Gemma 3n E2B / E4B** builds (multimodal) run on GPU/CPU everywhere — NPU acceleration for 3n is currently MediaTek-only. Generic litert-community GPU models still run on GPU (they don't ship the per-SoC NPU build). GPU remains an excellent default on all supported chips.
-
-Supported npu accelerated hardware:
-
-- **Snapdragon 8 Gen 2** (SM8550, Hexagon V73)
-- **Snapdragon 8 Gen 3** (SM8650, Hexagon V75)
-- **Snapdragon 8 Elite** (SM8750, Hexagon V79)
-- **Snapdragon next-gen** (SM8850, Hexagon V81)
-- **Google Tensor G5** 
-- **MediaTek Dimensity** (MT6989, MT6991, MT6993)
+MediaTek NPU use is device-, model- and runtime-dependent. Keep CPU fallback available and verify any claimed NPU path on the actual target device before advertising it.
 
 ### GGUF Model Import
 Import any GGUF model file from local storage. At import time set the display name and choose the accelerator (CPU, GPU via OpenCL/Vulkan, or NPU via QNN delegate). Stable Diffusion GGUF models can also be imported for image generation.
@@ -617,7 +607,6 @@ Licensed under the Apache License, Version 2.0
 - [stable-diffusion.cpp](https://github.com/leejet/stable-diffusion.cpp)
 - [LiteRT-LM](https://github.com/google-ai-edge/LiteRT-LM)
 - [LiteRT NPU docs](https://ai.google.dev/edge/litert/next/litert_lm_npu)
-- [Qualcomm QAIRT SDK](https://softwarecenter.qualcomm.com)
 - [Hugging Face LiteRT Community](https://huggingface.co/litert-community)
 
 ---

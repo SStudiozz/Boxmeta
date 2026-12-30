@@ -20,7 +20,7 @@ Ordered from low-risk cleanup to the hardest Android-native work. Based on the c
 4. Keep `RECORD_AUDIO`: Android speech recognition and audio-clip capture still use microphone functionality.
 5. Verify dependency graph, manifest merge, native library inventory and absence of stale code references.
 
-Status: source cleanup committed; build/device verification still required.
+Status: source cleanup committed; build/device verification still required. The existing llama.cpp maximum-core selection was preserved.
 
 ## Phase 2 — build integrity and measurement (easy–medium)
 
@@ -31,7 +31,7 @@ Status: source cleanup committed; build/device verification still required.
 
 ## Phase 3 — inference memory optimization (medium)
 
-1. Separate llama.cpp context length from batch size.
+1. Separate llama.cpp context length from batch size (implemented: context remains unchanged and prompt batch is capped at 512 tokens; benchmark the trade-off before tuning further).
 2. Add measured low-memory batch defaults and explicit user overrides where safe.
 3. Preserve GGUF mmap; do not enable mlock by default.
 4. Instrument actual PSS and generation throughput across context sizes.
