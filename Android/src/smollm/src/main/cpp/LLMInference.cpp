@@ -346,7 +346,7 @@ LLMInference::loadPersistentCache() {
         loaded = llama_state_load_file(_ctx, _cacheFilePath.c_str(), cachedTokens.data(),
                                        cachedTokens.size(), &tokenCount);
     } catch (const std::exception & error) {
-        LOGw("discarding unreadable KV snapshot: %s", error.what());
+        LOGe("discarding unreadable KV snapshot: %s", error.what());
     }
     // The final token is deliberately excluded from snapshots so decoding it
     // after restore reconstructs the logits that llama_state files do not store.
@@ -381,7 +381,7 @@ LLMInference::savePersistentCache() {
     const llama_pos lastPosition = static_cast<llama_pos>(_kvTokens.size() - 1);
     if (llama_memory_seq_pos_max(llama_get_memory(_ctx), 0) != lastPosition ||
         !llama_memory_seq_rm(llama_get_memory(_ctx), 0, lastPosition, -1)) {
-        LOGw("skipping KV snapshot: final token could not be removed safely");
+        LOGe("skipping KV snapshot: final token could not be removed safely");
         return;
     }
     _kvTokens.pop_back();
