@@ -47,6 +47,7 @@ import com.google.ai.edge.litertlm.ToolProvider
 import java.io.ByteArrayOutputStream
 import java.util.concurrent.CancellationException
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CoroutineScope
 
 private const val TAG = "AGLlmChatModelHelper"
@@ -267,8 +268,17 @@ object LlmChatModelHelper : LlmModelHelper {
       return
     }
 
-    // Set listener.
-    cleanUpListeners.putIfAbsent(model.name, cleanUpListener)
+    // Each inference owns one cleanup callback. The atomic guard lets model cleanup
+    // race inference completion without invoking the callback twice or retaining it.
+    val cleanupCalled = AtomicBoolean(false)
+    val cleanupOnce: CleanUpListener = {
+      if (cleanupCalled.compareAndSet(false, true)) cleanUpListener()
+    }
+    cleanUpListeners[model.name] = cleanupOnce
+    fun finishCleanup() {
+      cleanUpListeners.remove(model.name, cleanupOnce)
+      cleanupOnce()
+    }
 
     val conversation = instance.conversation
 
@@ -284,29 +294,46 @@ object LlmChatModelHelper : LlmModelHelper {
       contents.add(Content.Text(input))
     }
 
-    conversation.sendMessageAsync(
-      Contents.of(contents),
-      object : MessageCallback {
-        override fun onMessage(message: Message) {
-          resultListener(message.toString(), false, message.channels["thought"])
-        }
-
-        override fun onDone() {
-          resultListener("", true, null)
-        }
-
-        override fun onError(throwable: Throwable) {
-          if (throwable is CancellationException) {
-            Log.i(TAG, "The inference is cancelled.")
-            resultListener("", true, null)
-          } else {
-            Log.e(TAG, "onError", throwable)
-            onError("Error: ${throwable.message}")
+    try {
+      conversation.sendMessageAsync(
+        Contents.of(contents),
+        object : MessageCallback {
+          override fun onMessage(message: Message) {
+            resultListener(message.toString(), false, message.channels["thought"])
           }
-        }
-      },
-      extraContext ?: emptyMap(),
-    )
+
+          override fun onDone() {
+            try {
+              resultListener("", true, null)
+            } finally {
+              finishCleanup()
+            }
+          }
+
+          override fun onError(throwable: Throwable) {
+            try {
+              if (throwable is CancellationException) {
+                Log.i(TAG, "The inference is cancelled.")
+                resultListener("", true, null)
+              } else {
+                Log.e(TAG, "onError", throwable)
+                onError("Error: ${throwable.message}")
+              }
+            } finally {
+              finishCleanup()
+            }
+          }
+        },
+        extraContext ?: emptyMap(),
+      )
+    } catch (error: Exception) {
+      Log.e(TAG, "Failed to start LiteRT inference", error)
+      try {
+        onError("Error: ${error.message}")
+      } finally {
+        finishCleanup()
+      }
+    }
   }
 
   private fun Bitmap.toPngByteArray(): ByteArray {
