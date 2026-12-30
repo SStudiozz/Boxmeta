@@ -4,7 +4,7 @@ package com.google.ai.edge.gallery.runtime
 internal object MobileMoEChatPrompt {
     fun forUserMessage(input: String, isFirstTurn: Boolean): String {
         require(input.isNotBlank()) { "Message cannot be empty" }
-        val beginningOfText = if (isFirstTurn) "<|begin_of_text|>" else ""
+        val beginningOfText = if (isFirstTurn) "<|begin_of_text|>" else "<|eot|>"
         return beginningOfText +
             "<|header_start|>user<|header_end|>\n\n" +
             input +
