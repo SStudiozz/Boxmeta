@@ -251,7 +251,7 @@ open class LlmChatViewModelBase() : ChatViewModel() {
           )
           if (model.runtimeHelper === LlamaCppModelHelper) {
             cacheHistoryJson = compactedJson
-          } else if (compactedJson != cacheHistoryJson) {
+          } else if (JSONArray(compactedJson).toString() != JSONArray(cacheHistoryJson).toString()) {
             val compactedMessages = JSONArray(compactedJson)
             var compactedSystemPrompt = ""
             val transcript = StringBuilder()
