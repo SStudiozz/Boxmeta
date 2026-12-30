@@ -50,9 +50,9 @@ object MobileMoEModelHelper : LlmModelHelper {
                 }
                 synchronized(engines) {
                     engines.remove(model.name)?.let { previous ->
-                    previous.stop()
-                    previous.close()
-                }
+                        previous.stop()
+                        previous.close()
+                    }
                     engines[model.name] = engine
                 }
                 model.instance = engine
