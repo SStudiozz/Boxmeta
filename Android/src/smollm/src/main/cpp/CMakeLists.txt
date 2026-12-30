@@ -1,6 +1,43 @@
 cmake_minimum_required(VERSION 3.22.1)
 project("smollm")
 
+# Optional Rust implementation for the batch-policy boundary. C++ remains the
+# default fallback until the Android Rust target is installed and verified.
+option(BOX_ENABLE_RUST_BATCH_POLICY "Use the Rust batch-size policy library" OFF)
+if (BOX_ENABLE_RUST_BATCH_POLICY)
+    find_program(CARGO_EXECUTABLE cargo REQUIRED)
+    if (ANDROID_ABI STREQUAL "arm64-v8a")
+        set(BOX_RUST_TARGET "aarch64-linux-android")
+    elseif (ANDROID_ABI STREQUAL "armeabi-v7a")
+        set(BOX_RUST_TARGET "armv7-linux-androideabi")
+    elseif (ANDROID_ABI STREQUAL "x86_64")
+        set(BOX_RUST_TARGET "x86_64-linux-android")
+    elseif (ANDROID_ABI STREQUAL "x86")
+        set(BOX_RUST_TARGET "i686-linux-android")
+    else()
+        message(FATAL_ERROR "No Rust target mapping for Android ABI: ${ANDROID_ABI}")
+    endif()
+
+    set(BOX_RUST_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../rust/batch_policy")
+    set(BOX_RUST_MANIFEST "${BOX_RUST_DIR}/Cargo.toml")
+    set(BOX_RUST_TARGET_DIR "${CMAKE_CURRENT_BINARY_DIR}/rust-target")
+    set(BOX_RUST_LIBRARY "${BOX_RUST_TARGET_DIR}/${BOX_RUST_TARGET}/release/libbox_batch_policy.a")
+    add_custom_command(
+        OUTPUT "${BOX_RUST_LIBRARY}"
+        COMMAND ${CMAKE_COMMAND} -E env
+            CARGO_TARGET_DIR=${BOX_RUST_TARGET_DIR}
+            ${CARGO_EXECUTABLE} build --manifest-path ${BOX_RUST_MANIFEST}
+            --target ${BOX_RUST_TARGET} --release
+        DEPENDS "${BOX_RUST_DIR}/Cargo.toml" "${BOX_RUST_DIR}/src/lib.rs"
+        WORKING_DIRECTORY "${BOX_RUST_DIR}"
+        VERBATIM
+    )
+    add_custom_target(box_batch_policy_rust_build DEPENDS "${BOX_RUST_LIBRARY}")
+    add_library(box_batch_policy STATIC IMPORTED GLOBAL)
+    set_target_properties(box_batch_policy PROPERTIES IMPORTED_LOCATION "${BOX_RUST_LIBRARY}")
+    add_dependencies(box_batch_policy box_batch_policy_rust_build)
+endif()
+
 # llama.cpp must be cloned at the project root as a submodule
 # git submodule add https://github.com/ggerganov/llama.cpp.git
 add_subdirectory(../../../../llama.cpp llama.cpp)
@@ -59,6 +96,10 @@ function(build_library target_name)
             ${target_name}
             android log llama common
     )
+    if (BOX_ENABLE_RUST_BATCH_POLICY)
+        target_compile_definitions(${target_name} PRIVATE BOX_USE_RUST_BATCH_POLICY=1)
+        target_link_libraries(${target_name} box_batch_policy)
+    endif()
     target_link_options(
             ${target_name}
             PRIVATE
