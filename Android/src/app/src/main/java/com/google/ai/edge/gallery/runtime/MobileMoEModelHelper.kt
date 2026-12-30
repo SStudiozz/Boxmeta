@@ -1,6 +1,7 @@
 package com.google.ai.edge.gallery.runtime
 
 import android.content.Context
+import android.os.Build
 import android.graphics.Bitmap
 import android.util.Log
 import com.google.ai.edge.gallery.data.ConfigKeys
@@ -30,6 +31,9 @@ object MobileMoEModelHelper : LlmModelHelper {
         coroutineScope: CoroutineScope?,
     ) {
         try {
+            require(Build.SUPPORTED_ABIS.contains("arm64-v8a")) {
+                "MobileMoE PTE models currently require an ARM64 Android device"
+            }
             require(!supportImage && !supportAudio) {
                 "MobileMoE currently supports text-only input"
             }
