@@ -9,17 +9,17 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 
-find_package(executorch CONFIG REQUIRED)
-
-if(COMMAND executorch_target_link_options_shared_lib)
-    executorch_target_link_options_shared_lib(executorch)
-endif()
+find_package(executorch CONFIG REQUIRED FIND_ROOT_PATH_BOTH)
 
 # Reuse the official ExecuTorch Llama runner and Hugging Face tokenizer adapter.
 add_subdirectory(
     "${EXECUTORCH_ROOT}/examples/models/llama/runner"
     "${CMAKE_CURRENT_BINARY_DIR}/llama_runner"
 )
+
+if(COMMAND executorch_target_link_options_shared_lib)
+    executorch_target_link_options_shared_lib(executorch)
+endif()
 
 add_library(mobilemoe SHARED mobilemoe_jni.cpp)
 target_include_directories(mobilemoe PRIVATE
