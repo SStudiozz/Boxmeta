@@ -27,34 +27,66 @@ target_include_directories(mobilemoe PRIVATE
     "${EXECUTORCH_ROOT}/examples/models/llama/runner"
 )
 
-target_link_libraries(mobilemoe PRIVATE llama_runner executorch)
+set(mobilemoe_link_libraries llama_runner executorch)
 
-# Ensure model operator registrations are retained in the final JNI library.
-foreach(kernel_target IN ITEMS
-    optimized_native_cpu_ops_lib
-    optimized_kernels
-    portable_ops_lib
-    portable_kernels
-    cpublas
-    eigen_blas
-    quantized_ops_lib
-    quantized_kernels
-    torchao_ops_executorch
-    extension_threadpool
-    pthreadpool
-    cpuinfo
-    xnnpack_backend
-    XNNPACK
-    xnnpack-microkernels-prod
-    kleidiai
-)
-    if(TARGET ${kernel_target})
-        target_link_libraries(mobilemoe PRIVATE ${kernel_target})
+if(TARGET optimized_native_cpu_ops_lib)
+    list(APPEND mobilemoe_link_libraries
+        optimized_native_cpu_ops_lib optimized_kernels portable_kernels cpublas eigen_blas)
+    if(COMMAND executorch_target_link_options_shared_lib)
+        executorch_target_link_options_shared_lib(optimized_native_cpu_ops_lib)
+    endif()
+else()
+    if(TARGET portable_ops_lib)
+        list(APPEND mobilemoe_link_libraries portable_ops_lib portable_kernels)
         if(COMMAND executorch_target_link_options_shared_lib)
-            executorch_target_link_options_shared_lib(${kernel_target})
+            executorch_target_link_options_shared_lib(portable_ops_lib)
         endif()
     endif()
-endforeach()
+endif()
+
+if(TARGET quantized_ops_lib)
+    list(APPEND mobilemoe_link_libraries quantized_ops_lib quantized_kernels)
+    if(COMMAND executorch_target_link_options_shared_lib)
+        executorch_target_link_options_shared_lib(quantized_ops_lib)
+    endif()
+endif()
+
+if(TARGET custom_ops)
+    list(APPEND mobilemoe_link_libraries custom_ops)
+    if(COMMAND executorch_target_link_options_shared_lib)
+        executorch_target_link_options_shared_lib(custom_ops)
+    endif()
+endif()
+
+if(TARGET torchao_ops_executorch)
+    list(APPEND mobilemoe_link_libraries torchao_ops_executorch)
+    if(COMMAND executorch_target_link_options_shared_lib)
+        executorch_target_link_options_shared_lib(torchao_ops_executorch)
+    endif()
+endif()
+
+if(TARGET extension_threadpool)
+    list(APPEND mobilemoe_link_libraries extension_threadpool)
+endif()
+if(TARGET pthreadpool)
+    list(APPEND mobilemoe_link_libraries pthreadpool)
+endif()
+if(TARGET cpuinfo)
+    list(APPEND mobilemoe_link_libraries cpuinfo)
+endif()
+
+if(TARGET xnnpack_backend)
+    list(APPEND mobilemoe_link_libraries
+        xnnpack_backend XNNPACK xnnpack-microkernels-prod)
+    if(TARGET kleidiai)
+        list(APPEND mobilemoe_link_libraries kleidiai)
+    endif()
+    if(COMMAND executorch_target_link_options_shared_lib)
+        executorch_target_link_options_shared_lib(xnnpack_backend)
+    endif()
+endif()
+
+target_link_libraries(mobilemoe PRIVATE ${mobilemoe_link_libraries})
 
 find_library(android_log log REQUIRED)
 target_link_libraries(mobilemoe PRIVATE ${android_log})
