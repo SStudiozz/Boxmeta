@@ -58,11 +58,13 @@ import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -97,6 +99,10 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlin.math.min
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import com.google.ai.edge.gallery.runtime.KvCacheManager
 
 private val THEME_OPTIONS = listOf(Theme.THEME_AUTO, Theme.THEME_LIGHT, Theme.THEME_DARK)
 
@@ -121,6 +127,11 @@ fun SettingsDialog(
   var showTos by remember { mutableStateOf(false) }
   val context = LocalContext.current
   var selectedRenderResolution by remember { mutableStateOf(RenderResolutionSettings.get(context)) }
+  var kvCacheEnabled by remember { mutableStateOf(KvCacheManager.isEnabled(context)) }
+  var kvCacheStats by remember { mutableStateOf(KvCacheManager.getStats(context)) }
+  var showClearKvCacheDialog by remember { mutableStateOf(false) }
+  var clearingKvCache by remember { mutableStateOf(false) }
+  val settingsScope = rememberCoroutineScope()
 
   Dialog(onDismissRequest = onDismissed) {
     val focusManager = LocalFocusManager.current
@@ -228,6 +239,53 @@ fun SettingsDialog(
                   label = { Text(preset.label) },
                 )
               }
+            }
+          }
+
+          // Persistent GGUF KV cache management.
+          Column(
+            modifier = Modifier.fillMaxWidth().semantics(mergeDescendants = true) {},
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+          ) {
+            Text(
+              "Persistent KV cache",
+              style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Medium),
+            )
+            Text(
+              "Stores reusable GGUF conversation state on this device. It is separate from encrypted chat history and is not currently encrypted.",
+              style = MaterialTheme.typography.bodySmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.SpaceBetween,
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              Column(modifier = Modifier.weight(1f)) {
+                Text("Enable persistent cache", style = MaterialTheme.typography.bodyMedium)
+                Text(
+                  "Applies the next time a GGUF model is initialized.",
+                  style = MaterialTheme.typography.bodySmall,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+              }
+              androidx.compose.material3.Switch(
+                checked = kvCacheEnabled,
+                onCheckedChange = {
+                  kvCacheEnabled = it
+                  KvCacheManager.setEnabled(context, it)
+                },
+              )
+            }
+            Text(
+              "${kvCacheStats.fileCount} snapshots · ${formatKvCacheBytes(kvCacheStats.totalBytes)} used",
+              style = MaterialTheme.typography.bodyMedium,
+            )
+            OutlinedButton(
+              onClick = { showClearKvCacheDialog = true },
+              enabled = kvCacheStats.fileCount > 0 && !clearingKvCache,
+            ) {
+              Text(if (clearingKvCache) "Clearing…" else "Clear all KV cache")
             }
           }
 
@@ -534,6 +592,38 @@ fun SettingsDialog(
     }
   }
 
+  if (showClearKvCacheDialog) {
+    AlertDialog(
+      onDismissRequest = { if (!clearingKvCache) showClearKvCacheDialog = false },
+      title = { Text("Clear persistent KV cache?") },
+      text = {
+        Text(
+          "This deletes all saved GGUF KV snapshots. Your chat history and downloaded models will not be deleted. Stop active GGUF generation first; an active engine may write a new snapshot when it finishes."
+        )
+      },
+      confirmButton = {
+        TextButton(
+          enabled = !clearingKvCache,
+          onClick = {
+            clearingKvCache = true
+            settingsScope.launch {
+              val cleared = withContext(Dispatchers.IO) { KvCacheManager.clearAll(context) }
+              kvCacheStats = withContext(Dispatchers.IO) { KvCacheManager.getStats(context) }
+              clearingKvCache = false
+              showClearKvCacheDialog = false
+              if (!cleared) {
+                android.widget.Toast.makeText(context, "Some cache files could not be deleted", android.widget.Toast.LENGTH_LONG).show()
+              }
+            }
+          },
+        ) { Text("Clear cache") }
+      },
+      dismissButton = {
+        TextButton(onClick = { showClearKvCacheDialog = false }) { Text("Cancel") }
+      },
+    )
+  }
+
   if (showTos) {
     AppTosDialog(onTosAccepted = { showTos = false }, viewingMode = true)
   }
@@ -692,4 +782,11 @@ private fun themeLabel(theme: Theme): String {
     Theme.THEME_DARK -> "Dark"
     else -> "Unknown"
   }
+}
+
+
+private fun formatKvCacheBytes(bytes: Long): String {
+  if (bytes < 1024L) return "$bytes B"
+  if (bytes < 1024L * 1024L) return "%.1f KB".format(bytes / 1024.0)
+  return "%.1f MB".format(bytes / (1024.0 * 1024.0))
 }
