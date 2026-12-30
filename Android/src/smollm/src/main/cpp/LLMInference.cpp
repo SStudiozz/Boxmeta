@@ -9,10 +9,6 @@
 
 #include <cstdint>
 
-#ifdef BOX_USE_RUST_BATCH_POLICY
-extern "C" uint32_t box_effective_batch_size(uint64_t context_size, uint32_t requested_max);
-#endif
-
 #define TAG "[offlineLLM-Cpp]"
 #define LOGi(...) __android_log_print(ANDROID_LOG_INFO, TAG, __VA_ARGS__)
 #define LOGe(...) __android_log_print(ANDROID_LOG_ERROR, TAG, __VA_ARGS__)
@@ -50,14 +46,9 @@ LLMInference::loadModel(const char *model_path, float minP, float temperature, f
     llama_context_params ctx_params = llama_context_default_params();
     ctx_params.n_ctx = contextSize;
     // User-configurable prompt batch cap, bounded independently from n_ctx.
-    // Keep a hard upper ceiling even if a stale or edited config requests more.
-#ifdef BOX_USE_RUST_BATCH_POLICY
-    ctx_params.n_batch = box_effective_batch_size(
-        static_cast<uint64_t>(contextSize), static_cast<uint32_t>(maxBatchSize));
-#else
-    const long safeBatchSize = std::max<long>(32L, std::min<long>(maxBatchSize, 4096L));
+    // Keep the native limit aligned with the imported-GGUF settings slider (32–2048).
+    const long safeBatchSize = std::max<long>(32L, std::min<long>(maxBatchSize, 2048L));
     ctx_params.n_batch = static_cast<uint32_t>(std::min<long>(contextSize, safeBatchSize));
-#endif
     LOGi("llama batch size = %u (requested max = %d)", ctx_params.n_batch, maxBatchSize);
     ctx_params.n_threads = nThreads;
     ctx_params.no_perf = true;

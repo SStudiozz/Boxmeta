@@ -32,10 +32,8 @@ Status: source cleanup committed; build/device verification still required. The 
 ## Phase 3 — inference memory optimization (medium)
 
 1. Separate llama.cpp context length from batch size (implemented: context remains unchanged).
-2. Expose a per-imported-GGUF maximum prompt batch setting (32–2048, default 512); benchmark the trade-off before tuning further.
-3. Add an optional Rust batch-policy static library behind `BOX_ENABLE_RUST_BATCH_POLICY`; the C++ fallback remains the default until Rust Android targets are installed and verified.
-
-The Rust slice is deliberately narrow: it validates and bounds the configured batch size, while llama.cpp remains the inference engine. To opt in, install Rust/Cargo and the matching Android target with `rustup target add aarch64-linux-android` (or the target matching the selected ABI), then configure CMake with `-DBOX_ENABLE_RUST_BATCH_POLICY=ON`. The default build does not require Rust and uses the equivalent C++ fallback. Rust cross-compilation has not yet been run in CI or on-device.
+2. Expose a per-imported-GGUF maximum prompt batch setting (32–2048, default 512); the model configuration slider is wired through Kotlin, JNI and llama.cpp.
+3. Keep batch-size validation in the existing C++ inference boundary; no Rust dependency or Rust build step is required.
 4. Preserve GGUF mmap; do not enable mlock by default.
 5. Instrument actual PSS and generation throughput across context sizes.
 6. Add cache interfaces only after confirming the pinned engine exposes stable state serialization APIs.
@@ -108,4 +106,4 @@ The Rust slice is deliberately narrow: it validates and bounds the configured ba
 
 ## Current implementation boundary
 
-This phase removes Whisper and the unused Qualcomm/Google Tensor payloads, adds a configurable batch-size control for imported GGUF models, and adds an optional Rust batch-policy library with a C++ fallback. The Rust build path is not yet compiled or enabled by default. No MobileMoE engine, sandbox runtime, supervisor, terminal, browser worker, artifact manager or Context Manager is claimed as implemented.
+This phase removes Whisper and the unused Qualcomm/Google Tensor payloads, and adds a configurable batch-size control for imported GGUF models. The setting is bounded in C++ and flows through the Kotlin/JNI interface. No Rust component or Rust build step is required. No MobileMoE engine, sandbox runtime, supervisor, terminal, browser worker, artifact manager or Context Manager is claimed as implemented.
