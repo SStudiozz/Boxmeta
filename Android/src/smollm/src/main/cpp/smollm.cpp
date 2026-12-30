@@ -48,7 +48,7 @@ Java_com_jegly_offlineLLM_smollm_SmolLM_addChatMessage(JNIEnv* env, jobject thiz
 }
 
 extern "C" JNIEXPORT void JNICALL
-Java_com_jegly_offlineLLM_smollm_SmolLM_setConversationState(
+Java_com_jegly_offlineLLM_smollm_SmolLM_nativeSetConversationState(
         JNIEnv* env, jobject, jlong modelPtr, jstring sessionId,
         jobjectArray roles, jobjectArray contents) {
     auto* llmInference = reinterpret_cast<LLMInference*>(modelPtr);

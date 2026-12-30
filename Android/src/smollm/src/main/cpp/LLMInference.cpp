@@ -305,15 +305,19 @@ LLMInference::loadPersistentCache() {
 
     const std::string metaPath = _cacheFilePath + ".meta";
     std::ifstream meta(metaPath, std::ios::binary);
+    if (!meta.is_open()) {
+        std::remove(_cacheFilePath.c_str());
+        return false;
+    }
     const std::string storedIdentity((std::istreambuf_iterator<char>(meta)),
                                      std::istreambuf_iterator<char>());
-    if (!meta || storedIdentity != _cacheIdentity) {
+    if (meta.bad() || storedIdentity != _cacheIdentity) {
         std::remove(_cacheFilePath.c_str());
         std::remove(metaPath.c_str());
         return false;
     }
 
-    std::vector<llama_token> cachedTokens(llama_n_ctx(_ctx));
+    std::vector<llama_token> cachedTokens(static_cast<size_t>(llama_n_ctx(_ctx)));
     size_t tokenCount = 0;
     if (!llama_state_load_file(_ctx, _cacheFilePath.c_str(), cachedTokens.data(),
                                cachedTokens.size(), &tokenCount) ||
@@ -388,6 +392,11 @@ LLMInference::prunePersistentCache() {
     struct dirent *entry;
     while ((entry = readdir(directory)) != nullptr) {
         const std::string name(entry->d_name);
+        if (name.size() >= 4 && name.substr(name.size() - 4) == ".tmp") {
+            const std::string staleTemp = _cacheDirectory + "/" + name;
+            std::remove(staleTemp.c_str());
+            continue;
+        }
         if (name.size() < 6 || name.substr(name.size() - 6) != ".state") continue;
         const std::string path = _cacheDirectory + "/" + name;
         struct stat info{};

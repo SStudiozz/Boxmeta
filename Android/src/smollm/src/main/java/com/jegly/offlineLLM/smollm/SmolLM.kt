@@ -124,7 +124,7 @@ class SmolLM {
 
     fun setConversationState(sessionId: String?, messages: List<Pair<String, String>>) {
         verifyHandle()
-        setConversationState(
+        nativeSetConversationState(
             nativePtr,
             sessionId ?: "",
             messages.map { it.first }.toTypedArray(),
@@ -204,7 +204,7 @@ class SmolLM {
     ): Long
 
     private external fun addChatMessage(modelPtr: Long, message: String, role: String)
-    private external fun setConversationState(
+    private external fun nativeSetConversationState(
         modelPtr: Long, sessionId: String, roles: Array<String>, contents: Array<String>
     )
     private external fun getResponseGenerationSpeed(modelPtr: Long): Float
