@@ -1,0 +1,69 @@
+name: Android build verification
+
+on:
+  push:
+    branches:
+      - box-lite-moe
+    paths:
+      - "Android/src/**"
+      - ".github/workflows/android-build.yml"
+  pull_request:
+    paths:
+      - "Android/src/**"
+      - ".github/workflows/android-build.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  assemble-debug:
+    name: Assemble Android debug APK (including native C++)
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: Checkout with required native submodules
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: gradle
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK, NDK and CMake
+        run: |
+          sdkmanager "platforms;android-36" "build-tools;36.0.0" "ndk;27.2.12479018" "cmake;3.22.1"
+          yes | sdkmanager --licenses
+
+      - name: Verify submodules
+        run: |
+          test -f Android/src/llama.cpp/CMakeLists.txt
+          test -f Android/src/stable-diffusion.cpp/CMakeLists.txt
+
+      - name: Assemble debug APK
+        working-directory: Android/src
+        env:
+          ANDROID_NDK_HOME: ${{ env.ANDROID_HOME }}/ndk/27.2.12479018
+          ANDROID_NDK_ROOT: ${{ env.ANDROID_HOME }}/ndk/27.2.12479018
+        run: |
+          chmod +x ./gradlew
+          ./gradlew --no-daemon --stacktrace :app:assembleDebug
+
+      - name: Upload debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: box-lite-moe-debug-apk
+          path: Android/src/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+          retention-days: 7
