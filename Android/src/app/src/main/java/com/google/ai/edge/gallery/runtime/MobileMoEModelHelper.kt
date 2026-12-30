@@ -92,13 +92,11 @@ object MobileMoEModelHelper : LlmModelHelper {
             return
         }
         val engine = model.instance as? MobileMoEEngine ?: return
-        CoroutineScope(Dispatchers.IO).launch {
-            try {
-                engine.stop()
-                engine.reset(updatedSystemPrompt)
-            } catch (error: Throwable) {
-                Log.e(TAG, "MobileMoE conversation reset failed", error)
-            }
+        try {
+            engine.stop()
+            engine.reset(updatedSystemPrompt)
+        } catch (error: Throwable) {
+            Log.e(TAG, "MobileMoE conversation reset failed", error)
         }
     }
 
