@@ -75,6 +75,7 @@ class SmolLM {
         val repeatPenalty: Float = 1.1f,
         val storeChats: Boolean = true,
         val contextSize: Long? = null,
+        val maxBatchSize: Int = 512,
         val chatTemplate: String? = null,
         val numThreads: Int = 4,
         val useMmap: Boolean = true,
@@ -102,6 +103,7 @@ class SmolLM {
                 params.repeatPenalty,
                 params.storeChats,
                 params.contextSize ?: modelContextSize,
+                params.maxBatchSize,
                 params.chatTemplate ?: modelChatTemplate,
                 params.numThreads,
                 params.useMmap,
@@ -184,8 +186,8 @@ class SmolLM {
 
     private external fun loadModel(
         modelPath: String, minP: Float, temperature: Float, topP: Float, topK: Int,
-        repeatPenalty: Float, storeChats: Boolean, contextSize: Long, chatTemplate: String,
-        nThreads: Int, useMmap: Boolean, useMlock: Boolean
+        repeatPenalty: Float, storeChats: Boolean, contextSize: Long, maxBatchSize: Int,
+        chatTemplate: String, nThreads: Int, useMmap: Boolean, useMlock: Boolean
     ): Long
 
     private external fun addChatMessage(modelPtr: Long, message: String, role: String)
