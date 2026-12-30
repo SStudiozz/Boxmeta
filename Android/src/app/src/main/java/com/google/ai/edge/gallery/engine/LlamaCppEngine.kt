@@ -3,6 +3,7 @@ package com.google.ai.edge.gallery.engine
 import com.jegly.offlineLLM.smollm.SmolLM
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -48,6 +49,7 @@ class LlamaCppEngine {
         val tokensPerSecond: Float,
         val durationSeconds: Int,
         val contextLengthUsed: Int,
+        val promptPrefillTokensPerSecond: Float = 0f,
     )
 
     fun loadModel(
@@ -64,10 +66,11 @@ class LlamaCppEngine {
         lastSystemPrompt = systemPrompt
 
         stateLock.withLock {
-            loadJob?.cancel()
-
+            val previousLoad = loadJob
+            previousLoad?.cancel()
             loadJob = CoroutineScope(Dispatchers.Default).launch {
                 try {
+                    previousLoad?.cancelAndJoin()
                     instance.load(modelPath, params)
 
                     if (systemPrompt.isNotBlank()) {
@@ -93,15 +96,26 @@ class LlamaCppEngine {
         }
     }
 
-    fun unloadModel() {
+    fun unloadModel(onComplete: () -> Unit = {}) {
+        val previousGeneration: Job?
+        val previousLoad: Job?
         stateLock.withLock {
-            generationJob?.cancel()
-            loadJob?.cancel()
+            previousGeneration = generationJob
+            previousLoad = loadJob
+            previousGeneration?.cancel()
+            previousLoad?.cancel()
             isModelLoaded.set(false)
             isGenerating = false
-            try {
-                instance.close()
-            } catch (_: Exception) {}
+        }
+        CoroutineScope(Dispatchers.IO).launch {
+            previousGeneration?.cancelAndJoin()
+            previousLoad?.cancelAndJoin()
+            stateLock.withLock {
+                try {
+                    instance.close()
+                } catch (_: Exception) {}
+            }
+            withContext(Dispatchers.Main.immediate) { onComplete() }
         }
     }
 
@@ -118,15 +132,21 @@ class LlamaCppEngine {
         onError: (Exception) -> Unit = {},
     ) {
         stateLock.withLock {
-            generationJob?.cancel()
+            val previousGeneration = generationJob
+            val previousLoad = loadJob
+            previousGeneration?.cancel()
             isGenerating = false
+            isModelLoaded.set(false)
 
-            CoroutineScope(Dispatchers.Default).launch {
+            loadJob = CoroutineScope(Dispatchers.IO).launch {
                 try {
-                    // Close and reopen — this clears the KV cache and message history
-                    // but the OS keeps model pages in memory so reload is fast
-                    instance.close()
-                    instance = SmolLM()
+                    previousGeneration?.cancelAndJoin()
+                    previousLoad?.cancelAndJoin()
+                    // Native handles are closed only after generation/load jobs finish.
+                    stateLock.withLock {
+                        instance.close()
+                        instance = SmolLM()
+                    }
                     instance.load(modelPath, params)
 
                     if (systemPrompt.isNotBlank()) {
@@ -158,56 +178,67 @@ class LlamaCppEngine {
                 return
             }
 
-            generationJob?.cancel()
+            val previousGeneration = generationJob
+            previousGeneration?.cancel()
 
             generationJob = CoroutineScope(Dispatchers.Default).launch {
                 try {
+                    previousGeneration?.cancelAndJoin()
                     isGenerating = true
-                    var fullResponse = ""
+                    val fullResponse = StringBuilder()
                     var lastDisplayed = ""
+                    var lastFlushNanos = System.nanoTime()
 
-                    // Stop generation at any of these tokens — covers ChatML (Qwen/Mistral),
-                    // Llama-3 instruct, and generic EOS. Without this the model talks to itself.
                     val stopSequences = listOf(
-                        "<|im_end|>",    // ChatML — Qwen, Mistral, etc.
-                        "<|eot_id|>",    // Llama-3
-                        "<|endoftext|>", // GPT-style EOS
-                        "<|im_start|>",  // Model starting a new turn (should have stopped already)
+                        "<|im_end|>",
+                        "<|eot_id|>",
+                        "<|endoftext|>",
+                        "<|im_start|>",
                     )
+                    val longestStopSequence = stopSequences.maxOf { it.length }
                     var shouldStop = false
+
+                    suspend fun flushPending(final: Boolean) {
+                        val displayResponse = cleanModelOutput(fullResponse.toString(), isFinal = final)
+                        val delta = if (displayResponse.length > lastDisplayed.length) {
+                            displayResponse.substring(lastDisplayed.length)
+                        } else ""
+                        lastDisplayed = displayResponse
+                        if (delta.isNotEmpty()) {
+                            withContext(Dispatchers.Main) { onToken(delta) }
+                        }
+                        lastFlushNanos = System.nanoTime()
+                    }
 
                     val duration = measureTime {
                         instance.getResponseAsFlow(query)
                             .takeWhile { !shouldStop }
                             .collect { piece ->
-                                fullResponse += piece
-
-                                // Detect the earliest stop sequence and truncate
-                                val stopIdx = stopSequences
-                                    .mapNotNull { seq -> fullResponse.indexOf(seq).takeIf { it >= 0 } }
-                                    .minOrNull()
+                                val previousLength = fullResponse.length
+                                fullResponse.append(piece)
+                                val searchFrom = (previousLength - longestStopSequence + 1).coerceAtLeast(0)
+                                val stopIdx = stopSequences.mapNotNull { seq ->
+                                    fullResponse.indexOf(seq, searchFrom).takeIf { it >= 0 }
+                                }.minOrNull()
                                 if (stopIdx != null) {
-                                    fullResponse = fullResponse.substring(0, stopIdx)
+                                    fullResponse.setLength(stopIdx)
                                     shouldStop = true
                                     return@collect
                                 }
 
-                                // Send only the NEW portion (delta) so the ViewModel can append
-                                // correctly. Sending the full string caused "hello hello hello..."
-                                val displayResponse = cleanModelOutput(fullResponse, isFinal = false)
-                                val delta = if (displayResponse.length > lastDisplayed.length) {
-                                    displayResponse.substring(lastDisplayed.length)
-                                } else ""
-                                lastDisplayed = displayResponse
-
-                                if (delta.isNotEmpty()) {
-                                    withContext(Dispatchers.Main) { onToken(delta) }
+                                // Batch UI updates to ~30 Hz instead of switching to Main per token.
+                                val now = System.nanoTime()
+                                val unflushedChars = fullResponse.length - lastDisplayed.length
+                                if (now - lastFlushNanos >= 33_000_000L || unflushedChars >= 64) {
+                                    flushPending(final = false)
                                 }
                             }
                     }
 
-                    val finalResponse = cleanModelOutput(fullResponse, isFinal = true).ifBlank {
-                        if (fullResponse.isNotBlank()) "(No visible content produced)" else "(Empty response)"
+                    flushPending(final = true)
+                    val responseText = fullResponse.toString()
+                    val finalResponse = cleanModelOutput(responseText, isFinal = true).ifBlank {
+                        if (responseText.isNotBlank()) "(No visible content produced)" else "(Empty response)"
                     }
 
                     withContext(Dispatchers.Main) {
@@ -218,6 +249,7 @@ class LlamaCppEngine {
                                 tokensPerSecond = instance.getResponseGenerationSpeed(),
                                 durationSeconds = duration.inWholeSeconds.toInt(),
                                 contextLengthUsed = instance.getContextLengthUsed(),
+                                promptPrefillTokensPerSecond = instance.getPromptProcessingSpeed(),
                             )
                         )
                     }
@@ -265,6 +297,27 @@ class LlamaCppEngine {
         stateLock.withLock {
             generationJob?.cancel()
             isGenerating = false
+        }
+    }
+
+    fun canClearPersistentCache(): Boolean =
+        generationJob?.isActive != true && loadJob?.isActive != true
+
+    fun clearPersistentCache(sessionId: String) {
+        stateLock.withLock {
+            check(canClearPersistentCache()) {
+                "Stop GGUF generation before deleting its KV cache."
+            }
+            if (isModelLoaded.get()) instance.clearPersistentCache(sessionId)
+        }
+    }
+
+    fun clearAllPersistentCache() {
+        stateLock.withLock {
+            check(canClearPersistentCache()) {
+                "Stop GGUF generation before clearing its KV cache."
+            }
+            if (isModelLoaded.get()) instance.clearAllPersistentCache()
         }
     }
 

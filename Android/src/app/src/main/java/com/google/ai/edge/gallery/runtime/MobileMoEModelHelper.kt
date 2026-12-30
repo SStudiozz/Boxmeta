@@ -7,6 +7,10 @@ import android.util.Log
 import com.google.ai.edge.gallery.data.ConfigKeys
 import com.google.ai.edge.gallery.data.DEFAULT_MAX_TOKEN
 import com.google.ai.edge.gallery.data.DEFAULT_TEMPERATURE
+import com.google.ai.edge.litertlm.Content
+import com.google.ai.edge.litertlm.Contents
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
 import com.google.ai.edge.gallery.data.Model
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -44,17 +48,25 @@ object MobileMoEModelHelper : LlmModelHelper {
                 require(tools.isEmpty()) {
                     "MobileMoE does not support tool calling; use AI Chat or Prompt Lab"
                 }
+                val systemPrompt = extractTextSystemInstruction(systemInstruction)
+                val availableThreads = Runtime.getRuntime().availableProcessors().coerceAtLeast(1)
+                val configuredThreads = model.getIntConfigValue(
+                    ConfigKeys.CPU_THREADS, minOf(4, availableThreads)
+                ).coerceIn(1, minOf(4, availableThreads))
+                val previous = synchronized(engines) { engines.remove(model.name) }
+                previous?.let {
+                    // Free the old model before loading another copy on memory-constrained phones.
+                    withContext(Dispatchers.IO) {
+                        it.stop()
+                        it.close()
+                    }
+                }
                 val engine = withContext(Dispatchers.IO) {
                     val modelPath = model.getPath(context)
                     val tokenizerDirectory = MobileMoEEngine.validateFiles(modelPath)
-                    val threads = Runtime.getRuntime().availableProcessors().coerceIn(1, 4)
-                    MobileMoEEngine(modelPath, tokenizerDirectory, threads)
+                    MobileMoEEngine(modelPath, tokenizerDirectory, configuredThreads, systemPrompt)
                 }
                 synchronized(engines) {
-                    engines.remove(model.name)?.let { previous ->
-                        previous.stop()
-                        previous.close()
-                    }
                     engines[model.name] = engine
                 }
                 model.instance = engine
@@ -76,7 +88,21 @@ object MobileMoEModelHelper : LlmModelHelper {
         tools: List<com.google.ai.edge.litertlm.ToolProvider>,
         enableConversationConstrainedDecoding: Boolean,
     ) {
-        (model.instance as? MobileMoEEngine)?.reset()
+        val updatedSystemPrompt = try {
+            extractTextSystemInstruction(systemInstruction)
+        } catch (error: IllegalArgumentException) {
+            Log.e(TAG, "Unsupported MobileMoE system instruction", error)
+            return
+        }
+        val engine = model.instance as? MobileMoEEngine ?: return
+        CoroutineScope(Dispatchers.IO).launch {
+            try {
+                engine.stop()
+                engine.reset(updatedSystemPrompt)
+            } catch (error: Throwable) {
+                Log.e(TAG, "MobileMoE conversation reset failed", error)
+            }
+        }
     }
 
     override fun cleanUp(model: Model, onDone: () -> Unit) {
@@ -129,16 +155,43 @@ object MobileMoEModelHelper : LlmModelHelper {
 
                 withContext(Dispatchers.IO) {
                     engine.generate(input, maxTokens, temperature) { piece ->
-                        resultListener(piece.replace("<|eot|>", ""), false, null)
+                        val visiblePiece = piece.replace("<|eot|>", "")
+                        if (visiblePiece.isNotEmpty()) {
+                            scope.launch(Dispatchers.Main.immediate) {
+                                resultListener(visiblePiece, false, null)
+                            }
+                        }
                     }
                 }
-                resultListener("", true, null)
-                cleanUpListener()
+                withContext(Dispatchers.Main.immediate) {
+                    resultListener("", true, null)
+                }
+            } catch (cancelled: CancellationException) {
+                withContext(NonCancellable + Dispatchers.Main.immediate) {
+                    resultListener("", true, null)
+                }
             } catch (error: Throwable) {
                 Log.e(TAG, "MobileMoE inference failed", error)
-                onError(error.message ?: "MobileMoE inference failed")
-                cleanUpListener()
+                withContext(Dispatchers.Main.immediate) {
+                    onError(error.message ?: "MobileMoE inference failed")
+                }
+            } finally {
+                withContext(NonCancellable + Dispatchers.Main.immediate) {
+                    cleanUpListener()
+                }
             }
         }
     }
+}
+
+
+/** MobileMoE's current tokenizer/runner path accepts text-only system instructions. */
+private fun extractTextSystemInstruction(contents: Contents?): String {
+    if (contents == null) return ""
+    require(contents.contents.all { it is Content.Text }) {
+        "MobileMoE supports text-only system instructions"
+    }
+    return contents.contents.filterIsInstance<Content.Text>()
+        .joinToString("\n") { it.text }
+        .trim()
 }

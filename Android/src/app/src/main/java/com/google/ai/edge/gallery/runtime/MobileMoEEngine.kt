@@ -10,10 +10,14 @@ internal class MobileMoEEngine(
     modelPath: String,
     tokenizerDirectory: String,
     cpuThreads: Int,
+    systemInstruction: String = "",
 ) {
     private val bridge = MobileMoEBridge()
-    private var handle: Long = bridge.nativeCreate(modelPath, tokenizerDirectory, cpuThreads)
+    private val handleLock = Any()
+    @Volatile private var handle: Long =
+        bridge.nativeCreate(modelPath, tokenizerDirectory, cpuThreads)
     private var firstTurn = true
+    private var systemPrompt: String = systemInstruction
 
     @Synchronized
     fun generate(
@@ -22,10 +26,11 @@ internal class MobileMoEEngine(
         temperature: Float,
         onToken: (String) -> Unit,
     ): Boolean {
-        check(handle != 0L) { "MobileMoE model is closed" }
-        val prompt = MobileMoEChatPrompt.forUserMessage(input, firstTurn)
+        val currentHandle = handle
+        check(currentHandle != 0L) { "MobileMoE model is closed" }
+        val prompt = MobileMoEChatPrompt.forUserMessage(input, firstTurn, systemPrompt)
         val status = bridge.nativeGenerate(
-            handle,
+            currentHandle,
             prompt,
             maxNewTokens,
             temperature,
@@ -44,24 +49,31 @@ internal class MobileMoEEngine(
         return true
     }
 
+    // stop() must interrupt synchronized generate(), so it uses a separate lock.
     fun stop() {
-        val current = handle
-        if (current != 0L) bridge.nativeStop(current)
+        synchronized(handleLock) {
+            val current = handle
+            if (current != 0L) bridge.nativeStop(current)
+        }
     }
 
     @Synchronized
-    fun reset() {
-        check(handle != 0L) { "MobileMoE model is closed" }
-        bridge.nativeReset(handle)
+    fun reset(newSystemInstruction: String = systemPrompt) {
+        val current = handle
+        check(current != 0L) { "MobileMoE model is closed" }
+        bridge.nativeReset(current)
+        systemPrompt = newSystemInstruction
         firstTurn = true
     }
 
     @Synchronized
     fun close() {
-        val current = handle
-        if (current != 0L) {
-            handle = 0L
-            bridge.nativeClose(current)
+        synchronized(handleLock) {
+            val current = handle
+            if (current != 0L) {
+                handle = 0L
+                bridge.nativeClose(current)
+            }
         }
     }
 

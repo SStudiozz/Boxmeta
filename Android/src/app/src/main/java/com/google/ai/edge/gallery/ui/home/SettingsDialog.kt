@@ -103,6 +103,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import com.google.ai.edge.gallery.runtime.KvCacheManager
+import com.google.ai.edge.gallery.runtime.LlamaCppModelHelper
 
 private val THEME_OPTIONS = listOf(Theme.THEME_AUTO, Theme.THEME_LIGHT, Theme.THEME_DARK)
 
@@ -129,11 +130,13 @@ fun SettingsDialog(
   var selectedRenderResolution by remember { mutableStateOf(RenderResolutionSettings.get(context)) }
   var kvCacheEnabled by remember { mutableStateOf(KvCacheManager.isEnabled(context)) }
   var kvCacheStats by remember { mutableStateOf(KvCacheManager.getStats(context)) }
+  var kvCacheEntries by remember { mutableStateOf(KvCacheManager.getEntries(context)) }
   var showClearKvCacheDialog by remember { mutableStateOf(false) }
   var clearingKvCache by remember { mutableStateOf(false) }
   val settingsScope = rememberCoroutineScope()
   LaunchedEffect(context) {
     kvCacheStats = withContext(Dispatchers.IO) { KvCacheManager.getStats(context) }
+    kvCacheEntries = withContext(Dispatchers.IO) { KvCacheManager.getEntries(context) }
   }
 
   Dialog(onDismissRequest = onDismissed) {
@@ -215,15 +218,15 @@ fun SettingsDialog(
             }
           }
 
-          // Game rendering resolution. This only scales Tiny Garden's raster canvases;
-          // Compose text, controls, and touch targets remain at native resolution.
+          // The Tiny Garden scene is drawn through 256x256 OffscreenCanvas and display canvas
+          // backing stores. The startup hook scales both while preserving logical coordinates.
           Column(modifier = Modifier.fillMaxWidth().semantics(mergeDescendants = true) {}) {
             Text(
-              "Game render resolution",
+              "Tiny Garden internal resolution",
               style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Medium),
             )
             Text(
-              "Native 100%, Balanced 75%, or Potato 50%. Applies when Tiny Garden is opened again.",
+              "100% = 256×256, 75% = 192×192, 50% = 128×128 raster backing. Display size, Compose UI, and touch targets stay unchanged. Applies on next launch.",
               style = MaterialTheme.typography.bodySmall,
               color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -255,7 +258,7 @@ fun SettingsDialog(
               style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Medium),
             )
             Text(
-              "Stores reusable GGUF conversation state on this device. It is separate from encrypted chat history and is not currently encrypted.",
+              "Stores reusable GGUF conversation snapshots encrypted with an Android Keystore AES-GCM key. Temporary native working copies use the app-private cache and are removed after inference.",
               style = MaterialTheme.typography.bodySmall,
               color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -281,9 +284,61 @@ fun SettingsDialog(
               )
             }
             Text(
-              "${kvCacheStats.fileCount} snapshots · ${formatKvCacheBytes(kvCacheStats.totalBytes)} used",
+              "${kvCacheStats.fileCount} encrypted snapshots · ${formatKvCacheBytes(kvCacheStats.totalBytes)} used",
               style = MaterialTheme.typography.bodyMedium,
             )
+            if (kvCacheEntries.isNotEmpty()) {
+              Text("Saved conversations", style = MaterialTheme.typography.bodySmall)
+              kvCacheEntries.forEach { entry ->
+                Row(
+                  modifier = Modifier.fillMaxWidth(),
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                  Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                      "Conversation ${entry.key.removeSuffix(".enc").substringAfter('_')}",
+                      style = MaterialTheme.typography.bodySmall,
+                      maxLines = 1,
+                    )
+                    Text(
+                      formatKvCacheBytes(entry.sizeBytes),
+                      style = MaterialTheme.typography.labelSmall,
+                      color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                  }
+                  TextButton(
+                    enabled = !clearingKvCache,
+                    onClick = {
+                      clearingKvCache = true
+                      settingsScope.launch {
+                        val deleted = try {
+                          withContext(Dispatchers.IO) {
+                            LlamaCppModelHelper.clearCacheEntry(context, entry.key)
+                          }
+                        } catch (_: Exception) {
+                          false
+                        }
+                        kvCacheStats = withContext(Dispatchers.IO) {
+                          KvCacheManager.getStats(context)
+                        }
+                        kvCacheEntries = withContext(Dispatchers.IO) {
+                          KvCacheManager.getEntries(context)
+                        }
+                        clearingKvCache = false
+                        if (!deleted) {
+                          android.widget.Toast.makeText(
+                            context,
+                            "Could not delete this cache. Stop active GGUF generation first.",
+                            android.widget.Toast.LENGTH_LONG,
+                          ).show()
+                        }
+                      }
+                    },
+                  ) { Text("Delete") }
+                }
+              }
+            }
             OutlinedButton(
               onClick = { showClearKvCacheDialog = true },
               enabled = kvCacheStats.fileCount > 0 && !clearingKvCache,
@@ -601,7 +656,7 @@ fun SettingsDialog(
       title = { Text("Clear persistent KV cache?") },
       text = {
         Text(
-          "This deletes all saved GGUF KV snapshots. Your chat history and downloaded models will not be deleted. Stop active GGUF generation first; an active engine may write a new snapshot when it finishes."
+          "This deletes all encrypted KV snapshots and temporary cache files. Chat history and downloaded models remain untouched. Stop active GGUF generation first."
         )
       },
       confirmButton = {
@@ -610,8 +665,15 @@ fun SettingsDialog(
           onClick = {
             clearingKvCache = true
             settingsScope.launch {
-              val cleared = withContext(Dispatchers.IO) { KvCacheManager.clearAll(context) }
+              val cleared = try {
+                withContext(Dispatchers.IO) {
+                  LlamaCppModelHelper.clearAllPersistentCache(context)
+                }
+              } catch (_: Exception) {
+                false
+              }
               kvCacheStats = withContext(Dispatchers.IO) { KvCacheManager.getStats(context) }
+              kvCacheEntries = withContext(Dispatchers.IO) { KvCacheManager.getEntries(context) }
               clearingKvCache = false
               showClearKvCacheDialog = false
               if (!cleared) {

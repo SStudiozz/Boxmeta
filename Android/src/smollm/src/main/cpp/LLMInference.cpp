@@ -60,6 +60,7 @@ LLMInference::loadModel(const char *model_path, float minP, float temperature, f
     ctx_params.n_batch = _nBatch;
     LOGi("llama batch size = %u (requested max = %d)", ctx_params.n_batch, maxBatchSize);
     ctx_params.n_threads = nThreads;
+    ctx_params.n_threads_batch = nThreads;
     ctx_params.no_perf = true;
     _ctx = llama_init_from_model(_model, ctx_params);
     if (!_ctx) {
@@ -197,6 +198,68 @@ LLMInference::getResponseGenerationTime() const {
     return (float) _responseNumTokens / (_responseGenerationTime / 1e6);
 }
 
+float
+LLMInference::getPromptProcessingSpeed() const {
+    if (_promptPrefillTime <= 0) return 0.0f;
+    return static_cast<float>(_promptNumTokens) /
+        (static_cast<float>(_promptPrefillTime) / 1e6f);
+}
+
+void
+LLMInference::clearPersistentCacheForSession(const char *sessionId) {
+    if (sessionId == nullptr || _cacheDirectory.empty()) return;
+    std::string safeId;
+    for (unsigned char c : std::string(sessionId)) {
+        if (safeId.size() >= 128) break;
+        safeId.push_back((std::isalnum(c) || c == '-' || c == '_') ? c : '_');
+    }
+    if (safeId.empty()) return;
+    const std::string statePath = _cacheDirectory + "/" + safeId + ".state";
+    std::remove(statePath.c_str());
+    std::remove((statePath + ".meta").c_str());
+    std::remove((statePath + ".tmp").c_str());
+    std::remove((statePath + ".meta.tmp").c_str());
+    // The active in-memory prefix can outlive a switch to another selected
+    // conversation, so invalidate it by active path as well as selected path.
+    if (_cacheFilePath == statePath || _activeCacheFilePath == statePath) {
+        if (_ctx) llama_memory_clear(llama_get_memory(_ctx), false);
+        _kvTokens.clear();
+        _activeCacheFilePath.clear();
+        _promptStartPosition = 0;
+        _nextTokenPosition = 0;
+        _promptPrefillComplete = false;
+        _contextLimitReached = false;
+        _nCtxUsed = 0;
+        if (_batch) common_batch_clear(*_batch);
+    }
+}
+
+void
+LLMInference::clearAllPersistentCache() {
+    if (!_cacheDirectory.empty()) {
+        DIR *directory = opendir(_cacheDirectory.c_str());
+        if (directory != nullptr) {
+            struct dirent *entry;
+            while ((entry = readdir(directory)) != nullptr) {
+                if (entry->d_name[0] == '.') continue;
+                const std::string path = _cacheDirectory + "/" + entry->d_name;
+                std::remove(path.c_str());
+            }
+            closedir(directory);
+        }
+    }
+    if (_ctx) llama_memory_clear(llama_get_memory(_ctx), false);
+    _kvTokens.clear();
+    _activeCacheFilePath.clear();
+    _cacheFilePath.clear();
+    _promptStartPosition = 0;
+    _nextTokenPosition = 0;
+    _promptPrefillComplete = false;
+    _contextLimitReached = false;
+    _nCtxUsed = 0;
+    if (_batch) common_batch_clear(*_batch);
+}
+
 int
 LLMInference::getContextSizeUsed() const {
     return _nCtxUsed;
@@ -217,6 +280,8 @@ LLMInference::startCompletion(const char *query) {
     }
     _responseGenerationTime = 0;
     _responseNumTokens = 0;
+    _promptPrefillTime = 0;
+    _promptNumTokens = 0;
     _response.clear();
     _cacheResponseTokens.clear();
     
@@ -483,8 +548,9 @@ LLMInference::completionLoop() {
         return "[EOG]";
     }
 
-    const auto start = ggml_time_us();
+    int64_t generationStart = 0;
     if (!_promptPrefillComplete) {
+        const auto prefillStart = ggml_time_us();
         if (_promptStartPosition < 0 || _promptTokens.size() > contextSize) {
             throw std::runtime_error("context size reached before prompt prefill");
         }
@@ -509,12 +575,20 @@ LLMInference::completionLoop() {
             }
             offset += chunkSize;
         }
+        const size_t newlyPrefilledTokens =
+            _promptTokens.size() - static_cast<size_t>(_promptStartPosition);
+        _promptPrefillTime += ggml_time_us() - prefillStart;
+        _promptNumTokens += newlyPrefilledTokens;
         _kvTokens.insert(_kvTokens.end(),
                          _promptTokens.begin() + _promptStartPosition,
                          _promptTokens.end());
         _promptPrefillComplete = true;
         _nCtxUsed = llama_memory_seq_pos_max(llama_get_memory(_ctx), 0) + 1;
+        // Prompt prefill is complete; generation timing starts after it.
+        generationStart = ggml_time_us();
     } else {
+        // Include the queued-token decode in generation timing, not just sampling.
+        generationStart = ggml_time_us();
         // A restored full-context state includes logits. Decode only when a token is queued.
         if (_batch->n_tokens > 0) {
             const llama_token decodedToken = _batch->token[0];
@@ -555,7 +629,9 @@ LLMInference::completionLoop() {
     }
 
     auto end = ggml_time_us();
-    _responseGenerationTime += (end - start);
+    if (generationStart > 0) {
+        _responseGenerationTime += (end - generationStart);
+    }
     _responseNumTokens += 1;
     _cacheResponseTokens += piece;
 
@@ -605,6 +681,14 @@ LLMInference::~LLMInference() {
 
 std::string
 LLMInference::benchModel(int pp, int tg, int pl, int nr) {
+    if (pp <= 0 || tg <= 0 || pl <= 0 || nr <= 0) {
+        throw std::runtime_error("Benchmark parameters must all be positive");
+    }
+    if (pp > static_cast<int>(llama_n_ctx(_ctx))) {
+        throw std::runtime_error("Benchmark prompt length exceeds the model context");
+    }
+    // Prevent the parallel lane count from exceeding the allocated batch capacity.
+    pl = std::min<int>(pl, static_cast<int>(_nBatch));
     // Benchmark batches use the same configured capacity as normal inference.
     // Keep sequence capacity for the generation benchmark's parallel lanes.
     g_batch     = llama_batch_init(static_cast<int32_t>(_nBatch), 0, pl);

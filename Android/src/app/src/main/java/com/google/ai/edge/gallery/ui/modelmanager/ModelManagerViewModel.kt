@@ -1302,6 +1302,23 @@ constructor(
         )
       )
     }
+    if (
+      info.fileName.endsWith(".gguf", ignoreCase = true) ||
+        info.fileName.endsWith(".pte", ignoreCase = true)
+    ) {
+      val threadLimit = Runtime.getRuntime().availableProcessors().coerceAtLeast(1).coerceAtMost(
+        if (info.fileName.endsWith(".pte", ignoreCase = true)) 4 else 8
+      )
+      configs.add(
+        NumberSliderConfig(
+          key = ConfigKeys.CPU_THREADS,
+          sliderMin = 1f,
+          sliderMax = threadLimit.toFloat(),
+          defaultValue = minOf(4, threadLimit).toFloat(),
+          valueType = ValueType.INT,
+        )
+      )
+    }
     val model =
       Model(
         name = info.fileName,

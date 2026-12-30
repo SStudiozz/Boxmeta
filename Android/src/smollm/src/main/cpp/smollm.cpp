@@ -89,10 +89,42 @@ Java_com_jegly_offlineLLM_smollm_SmolLM_nativeSetConversationState(
     if (sessionId != nullptr && sessionIdChars != nullptr) env->ReleaseStringUTFChars(sessionId, sessionIdChars);
 }
 
+extern "C" JNIEXPORT void JNICALL
+Java_com_jegly_offlineLLM_smollm_SmolLM_nativeClearPersistentCache(
+        JNIEnv* env, jobject, jlong modelPtr, jstring sessionId) {
+    auto* llmInference = reinterpret_cast<LLMInference*>(modelPtr);
+    if (llmInference == nullptr || sessionId == nullptr) {
+        env->ThrowNew(env->FindClass("java/lang/IllegalStateException"), "Model or session is unavailable");
+        return;
+    }
+    const char* chars = env->GetStringUTFChars(sessionId, nullptr);
+    if (chars == nullptr) return;
+    llmInference->clearPersistentCacheForSession(chars);
+    env->ReleaseStringUTFChars(sessionId, chars);
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_jegly_offlineLLM_smollm_SmolLM_nativeClearAllPersistentCache(
+        JNIEnv* env, jobject, jlong modelPtr) {
+    auto* llmInference = reinterpret_cast<LLMInference*>(modelPtr);
+    if (llmInference == nullptr) {
+        env->ThrowNew(env->FindClass("java/lang/IllegalStateException"), "Model is not loaded");
+        return;
+    }
+    llmInference->clearAllPersistentCache();
+}
+
 extern "C" JNIEXPORT jfloat JNICALL
 Java_com_jegly_offlineLLM_smollm_SmolLM_getResponseGenerationSpeed(JNIEnv* env, jobject thiz, jlong modelPtr) {
     auto* llmInference = reinterpret_cast<LLMInference*>(modelPtr);
     return llmInference->getResponseGenerationTime();
+}
+
+extern "C" JNIEXPORT jfloat JNICALL
+Java_com_jegly_offlineLLM_smollm_SmolLM_getPromptProcessingSpeed(
+        JNIEnv*, jobject, jlong modelPtr) {
+    auto* llmInference = reinterpret_cast<LLMInference*>(modelPtr);
+    return llmInference == nullptr ? 0.0f : llmInference->getPromptProcessingSpeed();
 }
 
 extern "C" JNIEXPORT jint JNICALL

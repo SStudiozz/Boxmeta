@@ -1,4 +1,5 @@
 #include <jni.h>
+#include <cstdint>
 
 #include <algorithm>
 #include <atomic>
@@ -22,13 +23,106 @@ struct MobileMoEHandle {
     std::atomic<bool> stopRequested{false};
 };
 
+std::string encodeUtf8(uint32_t codePoint) {
+    std::string result;
+    if (codePoint <= 0x7f) {
+        result.push_back(static_cast<char>(codePoint));
+    } else if (codePoint <= 0x7ff) {
+        result.push_back(static_cast<char>(0xc0 | (codePoint >> 6)));
+        result.push_back(static_cast<char>(0x80 | (codePoint & 0x3f)));
+    } else if (codePoint <= 0xffff) {
+        result.push_back(static_cast<char>(0xe0 | (codePoint >> 12)));
+        result.push_back(static_cast<char>(0x80 | ((codePoint >> 6) & 0x3f)));
+        result.push_back(static_cast<char>(0x80 | (codePoint & 0x3f)));
+    } else {
+        result.push_back(static_cast<char>(0xf0 | (codePoint >> 18)));
+        result.push_back(static_cast<char>(0x80 | ((codePoint >> 12) & 0x3f)));
+        result.push_back(static_cast<char>(0x80 | ((codePoint >> 6) & 0x3f)));
+        result.push_back(static_cast<char>(0x80 | (codePoint & 0x3f)));
+    }
+    return result;
+}
+
 std::string fromJava(JNIEnv* env, jstring value) {
     if (value == nullptr) return {};
-    const char* chars = env->GetStringUTFChars(value, nullptr);
+    const jsize length = env->GetStringLength(value);
+    const jchar* chars = env->GetStringChars(value, nullptr);
     if (chars == nullptr) return {};
-    std::string result(chars);
-    env->ReleaseStringUTFChars(value, chars);
+
+    std::string result;
+    result.reserve(static_cast<size_t>(length) * 3);
+    for (jsize i = 0; i < length; ++i) {
+        uint32_t codePoint = chars[i];
+        if (codePoint >= 0xd800 && codePoint <= 0xdbff) {
+            if (i + 1 < length && chars[i + 1] >= 0xdc00 && chars[i + 1] <= 0xdfff) {
+                codePoint = 0x10000 +
+                    ((codePoint - 0xd800) << 10) + (chars[++i] - 0xdc00);
+            } else {
+                codePoint = 0xfffd;
+            }
+        } else if (codePoint >= 0xdc00 && codePoint <= 0xdfff) {
+            codePoint = 0xfffd;
+        }
+        result += encodeUtf8(codePoint);
+    }
+    env->ReleaseStringChars(value, chars);
     return result;
+}
+
+jstring toJava(JNIEnv* env, const std::string& value) {
+    std::u16string utf16;
+    utf16.reserve(value.size());
+    for (size_t i = 0; i < value.size();) {
+        const uint8_t lead = static_cast<uint8_t>(value[i]);
+        uint32_t codePoint = 0xfffd;
+        size_t count = 1;
+        if (lead <= 0x7f) {
+            codePoint = lead;
+        } else if ((lead & 0xe0) == 0xc0) {
+            codePoint = lead & 0x1f;
+            count = 2;
+        } else if ((lead & 0xf0) == 0xe0) {
+            codePoint = lead & 0x0f;
+            count = 3;
+        } else if ((lead & 0xf8) == 0xf0) {
+            codePoint = lead & 0x07;
+            count = 4;
+        }
+
+        bool valid = i + count <= value.size();
+        if (valid && count > 1) {
+            for (size_t j = 1; j < count; ++j) {
+                const uint8_t next = static_cast<uint8_t>(value[i + j]);
+                if ((next & 0xc0) != 0x80) {
+                    valid = false;
+                    break;
+                }
+                codePoint = (codePoint << 6) | (next & 0x3f);
+            }
+            if ((count == 2 && codePoint < 0x80) ||
+                (count == 3 && codePoint < 0x800) ||
+                (count == 4 && codePoint < 0x10000) ||
+                codePoint > 0x10ffff ||
+                (codePoint >= 0xd800 && codePoint <= 0xdfff)) {
+                valid = false;
+            }
+        }
+        if (!valid) {
+            codePoint = 0xfffd;
+            count = 1;
+        }
+        i += count;
+        if (codePoint <= 0xffff) {
+            utf16.push_back(static_cast<char16_t>(codePoint));
+        } else {
+            codePoint -= 0x10000;
+            utf16.push_back(static_cast<char16_t>(0xd800 + (codePoint >> 10)));
+            utf16.push_back(static_cast<char16_t>(0xdc00 + (codePoint & 0x3ff)));
+        }
+    }
+    return env->NewString(
+        reinterpret_cast<const jchar*>(utf16.data()),
+        static_cast<jsize>(utf16.size()));
 }
 
 void throwJava(JNIEnv* env, const std::string& message) {
@@ -117,7 +211,7 @@ Java_com_google_ai_edge_gallery_runtime_MobileMoEBridge_nativeGenerate(
             input, config,
             [env, callback, onToken](const std::string& piece) {
                 if (piece.empty() || env->ExceptionCheck()) return;
-                jstring javaPiece = env->NewStringUTF(piece.c_str());
+                jstring javaPiece = toJava(env, piece);
                 if (javaPiece != nullptr) {
                     env->CallVoidMethod(callback, onToken, javaPiece);
                     env->DeleteLocalRef(javaPiece);

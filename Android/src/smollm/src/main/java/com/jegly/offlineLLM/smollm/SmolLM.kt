@@ -66,6 +66,10 @@ class SmolLM {
     }
 
     private var nativePtr = 0L
+    private var cacheSessionId: String? = null
+    private var cacheNamespace: String? = null
+    private var cacheWorkingDirectory: File? = null
+    private var cachePersistentDirectory: File? = null
 
     data class InferenceParams(
         val minP: Float = 0.1f,
@@ -81,6 +85,8 @@ class SmolLM {
         val useMmap: Boolean = true,
         val useMlock: Boolean = false,
         val cacheDirectory: String? = null,
+        val persistentCacheDirectory: String? = null,
+        val persistentCacheNamespace: String? = null,
     )
 
     object DefaultParams {
@@ -95,6 +101,10 @@ class SmolLM {
             ggufReader.load(modelPath)
             val modelContextSize = ggufReader.getContextSize() ?: DefaultParams.CONTEXT_SIZE
             val modelChatTemplate = ggufReader.getChatTemplate() ?: DefaultParams.CHAT_TEMPLATE
+            cacheWorkingDirectory = params.cacheDirectory?.let(::File)
+            cachePersistentDirectory = params.persistentCacheDirectory?.let(::File)
+            cacheNamespace = params.persistentCacheNamespace
+            cacheWorkingDirectory?.let(EncryptedKvCacheStore::prepareWorkingDirectory)
             nativePtr = loadModel(
                 modelPath,
                 params.minP,
@@ -124,9 +134,12 @@ class SmolLM {
 
     fun setConversationState(sessionId: String?, messages: List<Pair<String, String>>) {
         verifyHandle()
+        cacheSessionId = sessionId?.takeIf { it.isNotBlank() }?.let { id ->
+            cacheNamespace?.takeIf { it.isNotBlank() }?.let { namespace -> "${namespace}_$id" } ?: id
+        }
         nativeSetConversationState(
             nativePtr,
-            sessionId ?: "",
+            cacheSessionId ?: "",
             messages.map { it.first }.toTypedArray(),
             messages.map { it.second }.toTypedArray(),
         )
@@ -149,6 +162,11 @@ class SmolLM {
         return getResponseGenerationSpeed(nativePtr)
     }
 
+    fun getPromptProcessingSpeed(): Float {
+        verifyHandle()
+        return getPromptProcessingSpeed(nativePtr)
+    }
+
     fun getContextLengthUsed(): Int {
         verifyHandle()
         return getContextSizeUsed(nativePtr)
@@ -156,26 +174,68 @@ class SmolLM {
 
     fun getResponseAsFlow(query: String): Flow<String> = flow {
         verifyHandle()
-        startCompletion(nativePtr, query)
-        var piece = completionLoop(nativePtr)
-        while (piece != "[EOG]") {
-            emit(piece)
-            piece = completionLoop(nativePtr)
+        val sessionId = cacheSessionId
+        if (sessionId != null) {
+            EncryptedKvCacheStore.restore(sessionId, cachePersistentDirectory, cacheWorkingDirectory)
         }
-        stopCompletion(nativePtr)
+        var started = false
+        try {
+            startCompletion(nativePtr, query)
+            started = true
+            var piece = completionLoop(nativePtr)
+            while (piece != "[EOG]") {
+                emit(piece)
+                piece = completionLoop(nativePtr)
+            }
+        } finally {
+            try {
+                if (started && nativePtr != 0L) stopCompletion(nativePtr)
+            } finally {
+                if (sessionId != null) {
+                    EncryptedKvCacheStore.persist(sessionId, cachePersistentDirectory, cacheWorkingDirectory)
+                }
+            }
+        }
     }
 
     fun getResponse(query: String): String {
         verifyHandle()
-        startCompletion(nativePtr, query)
-        var piece = completionLoop(nativePtr)
-        var response = ""
-        while (piece != "[EOG]") {
-            response += piece
-            piece = completionLoop(nativePtr)
+        val sessionId = cacheSessionId
+        if (sessionId != null) {
+            EncryptedKvCacheStore.restore(sessionId, cachePersistentDirectory, cacheWorkingDirectory)
         }
-        stopCompletion(nativePtr)
-        return response
+        var started = false
+        val response = StringBuilder()
+        try {
+            startCompletion(nativePtr, query)
+            started = true
+            var piece = completionLoop(nativePtr)
+            while (piece != "[EOG]") {
+                response.append(piece)
+                piece = completionLoop(nativePtr)
+            }
+        } finally {
+            try {
+                if (started && nativePtr != 0L) stopCompletion(nativePtr)
+            } finally {
+                if (sessionId != null) {
+                    EncryptedKvCacheStore.persist(sessionId, cachePersistentDirectory, cacheWorkingDirectory)
+                }
+            }
+        }
+        return response.toString()
+    }
+
+    fun clearPersistentCache(sessionId: String) {
+        verifyHandle()
+        nativeClearPersistentCache(nativePtr, sessionId)
+        EncryptedKvCacheStore.clear(sessionId, cachePersistentDirectory, cacheWorkingDirectory)
+    }
+
+    fun clearAllPersistentCache() {
+        verifyHandle()
+        nativeClearAllPersistentCache(nativePtr)
+        EncryptedKvCacheStore.clearAll(cachePersistentDirectory, cacheWorkingDirectory)
     }
 
     fun benchModel(pp: Int, tg: Int, pl: Int, nr: Int): String {
@@ -188,6 +248,10 @@ class SmolLM {
             close(nativePtr)
             nativePtr = 0L
         }
+        EncryptedKvCacheStore.clearAll(null, cacheWorkingDirectory)
+        cacheSessionId = null
+        cacheWorkingDirectory = null
+        cachePersistentDirectory = null
     }
 
     fun isLoaded(): Boolean = nativePtr != 0L
@@ -207,7 +271,10 @@ class SmolLM {
     private external fun nativeSetConversationState(
         modelPtr: Long, sessionId: String, roles: Array<String>, contents: Array<String>
     )
+    private external fun nativeClearPersistentCache(modelPtr: Long, sessionId: String)
+    private external fun nativeClearAllPersistentCache(modelPtr: Long)
     private external fun getResponseGenerationSpeed(modelPtr: Long): Float
+    private external fun getPromptProcessingSpeed(modelPtr: Long): Float
     private external fun getContextSizeUsed(modelPtr: Long): Int
     private external fun close(modelPtr: Long)
     private external fun startCompletion(modelPtr: Long, prompt: String)

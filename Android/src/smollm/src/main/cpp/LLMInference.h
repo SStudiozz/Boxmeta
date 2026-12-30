@@ -18,6 +18,9 @@ public:
     void setConversationState(const char *sessionId,
                               const std::vector<std::pair<std::string, std::string>> &messages);
     float getResponseGenerationTime() const;
+    float getPromptProcessingSpeed() const;
+    void clearPersistentCacheForSession(const char *sessionId);
+    void clearAllPersistentCache();
     int getContextSizeUsed() const;
     void startCompletion(const char *query);
     std::string completionLoop();
@@ -44,6 +47,8 @@ private:
 
     int64_t _responseGenerationTime = 0;
     int _responseNumTokens = 0;
+    int64_t _promptPrefillTime = 0;
+    size_t _promptNumTokens = 0;
     int _nCtxUsed = 0;
     uint32_t _nBatch = 512;
     llama_pos _promptStartPosition = 0;

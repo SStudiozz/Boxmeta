@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.util.Log
 import java.io.File
+import java.security.MessageDigest
 import org.json.JSONArray
 import com.google.ai.edge.gallery.data.ConfigKeys
 import com.google.ai.edge.gallery.data.DEFAULT_TEMPERATURE
@@ -27,6 +28,28 @@ object LlamaCppModelHelper : LlmModelHelper {
     // Indexed by model name
     private val engines: MutableMap<String, LlamaCppEngine> = mutableMapOf()
 
+    fun clearCacheEntry(context: Context, entryKey: String): Boolean {
+        val fileName = entryKey.substringAfterLast('/')
+        if (!fileName.endsWith(".enc")) return false
+        val scopedSessionId = fileName.removeSuffix(".enc")
+        val separator = scopedSessionId.indexOf('_')
+        if (separator != 64 || separator == scopedSessionId.lastIndex) return false
+        val modelKey = scopedSessionId.substring(0, separator)
+        val matchingEngines = engines.filterKeys {
+            kvCacheModelDirectoryName(it) == modelKey
+        }.values
+        if (matchingEngines.any { !it.canClearPersistentCache() }) return false
+        val deletedFromDisk = KvCacheManager.delete(context, entryKey)
+        matchingEngines.forEach { it.clearPersistentCache(scopedSessionId) }
+        return deletedFromDisk || matchingEngines.isNotEmpty()
+    }
+
+    fun clearAllPersistentCache(context: Context): Boolean {
+        if (engines.values.any { !it.canClearPersistentCache() }) return false
+        engines.values.forEach { it.clearAllPersistentCache() }
+        return KvCacheManager.clearAll(context)
+    }
+
     override fun initialize(
         context: Context,
         model: Model,
@@ -46,37 +69,55 @@ object LlamaCppModelHelper : LlmModelHelper {
         val maxBatchSize = model.getIntConfigValue(
             key = ConfigKeys.MAX_BATCH_SIZE, defaultValue = 512
         ).coerceIn(32, 4096)
+        val availableThreads = Runtime.getRuntime().availableProcessors().coerceAtLeast(1)
+        val numThreads = model.getIntConfigValue(
+            key = ConfigKeys.CPU_THREADS, defaultValue = minOf(4, availableThreads)
+        ).coerceIn(1, minOf(8, availableThreads))
 
+        KvCacheManager.purgeLegacyPlaintext(context)
         val modelPath = model.getPath(context = context)
+        val cacheEnabled = KvCacheManager.isEnabled(context)
+        val modelCacheKey = kvCacheModelDirectoryName(model.name)
+        val workingCacheDirectory = File(KvCacheManager.workingDirectory(context), modelCacheKey)
+        val persistentCacheDirectory = KvCacheManager.directory(context)
         Log.d(TAG, "Initializing llama.cpp engine for: $modelPath")
 
         val engine = LlamaCppEngine()
-        engines[model.name] = engine
 
         val params = SmolLM.InferenceParams(
             temperature = temperature,
             topP = topP,
             topK = topK,
             maxBatchSize = maxBatchSize,
-            numThreads = Runtime.getRuntime().availableProcessors().coerceAtMost(8),
-            cacheDirectory = if (KvCacheManager.isEnabled(context)) {
-                File(context.noBackupFilesDir, "kv-cache").absolutePath
-            } else null,
+            numThreads = numThreads,
+            cacheDirectory = if (cacheEnabled) workingCacheDirectory.absolutePath else null,
+            persistentCacheDirectory = if (cacheEnabled) persistentCacheDirectory.absolutePath else null,
+            persistentCacheNamespace = modelCacheKey,
         )
 
-        engine.loadModel(
-            modelPath = modelPath,
-            params = params,
-            onSuccess = {
-                // Store a marker so the ViewModel knows the model is ready
-                model.instance = engine
-                onDone("")
-            },
-            onError = { e ->
-                Log.e(TAG, "Failed to load GGUF model", e)
-                onDone(e.message ?: "Failed to load GGUF model")
-            }
-        )
+        val startLoad = {
+            engines[model.name] = engine
+            engine.loadModel(
+                modelPath = modelPath,
+                params = params,
+                onSuccess = {
+                    model.instance = engine
+                    onDone("")
+                },
+                onError = { e ->
+                    Log.e(TAG, "Failed to load GGUF model", e)
+                    engines.remove(model.name, engine)
+                    onDone(e.message ?: "Failed to load GGUF model")
+                }
+            )
+        }
+        val previousEngine = engines.remove(model.name)
+        if (previousEngine == null) {
+            startLoad()
+        } else {
+            // Do not wipe a previous engine's staging directory while native work is active.
+            previousEngine.unloadModel(onComplete = startLoad)
+        }
     }
 
     override fun resetConversation(
@@ -109,10 +150,16 @@ object LlamaCppModelHelper : LlmModelHelper {
 
     override fun cleanUp(model: Model, onDone: () -> Unit) {
         val engine = engines.remove(model.name)
-        engine?.unloadModel()
-        model.instance = null
-        onDone()
-        Log.d(TAG, "Clean up done for ${model.name}")
+        if (engine == null) {
+            model.instance = null
+            onDone()
+            return
+        }
+        engine.unloadModel {
+            model.instance = null
+            Log.d(TAG, "Clean up done for ${model.name}")
+            onDone()
+        }
     }
 
     override fun stopResponse(model: Model) {
@@ -166,7 +213,12 @@ object LlamaCppModelHelper : LlmModelHelper {
                 resultListener(partialResponse, false, null)
             },
             onComplete = { result ->
-                // Send the final delta (empty string) with done=true
+                Log.i(
+                    TAG,
+                    "GGUF speed: prefill %.2f tok/s, decode %.2f tok/s".format(
+                        result.promptPrefillTokensPerSecond, result.tokensPerSecond
+                    )
+                )
                 resultListener("", true, null)
             },
             onCancelled = {
@@ -179,3 +231,11 @@ object LlamaCppModelHelper : LlmModelHelper {
         )
     }
 }
+
+
+/** Stable per-model cache namespace; never use a raw filename as a directory path. */
+internal fun kvCacheModelDirectoryName(modelName: String): String =
+    MessageDigest.getInstance("SHA-256")
+        .digest(modelName.toByteArray(Charsets.UTF_8))
+        .joinToString("") { "%02x".format(it.toInt() and 0xff) }
+
