@@ -420,6 +420,7 @@ private fun importModel(
   onError: (String) -> Unit,
 ) {
   coroutineScope.launch(Dispatchers.IO) {
+    var partialBundleDir: File? = null
     try {
       val decodedUri = URLDecoder.decode(uri.toString(), StandardCharsets.UTF_8.name())
       Log.d(TAG, "importing model from $decodedUri. File name: $fileName. File size: $fileSize")
@@ -436,6 +437,7 @@ private fun importModel(
       if (isPte && bundleDir.exists() && !bundleDir.deleteRecursively()) {
         throw java.io.IOException("Could not replace the existing MobileMoE bundle")
       }
+      if (isPte) partialBundleDir = bundleDir
       if (!bundleDir.exists() && !bundleDir.mkdirs()) {
         throw java.io.IOException("Could not create model bundle directory")
       }
@@ -491,6 +493,7 @@ private fun importModel(
       onProgress(1f)
       onDone()
     } catch (error: Exception) {
+      partialBundleDir?.deleteRecursively()
       Log.e(TAG, "Model import failed", error)
       onError(error.message ?: "Failed to import model")
     }
