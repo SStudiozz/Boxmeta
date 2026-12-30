@@ -125,9 +125,6 @@ fun ChatView(
   LaunchedEffect(conversationId, selectedModel.name) {
     val llmViewModel = viewModel as? com.google.ai.edge.gallery.ui.llmchat.LlmChatViewModelBase
       ?: return@LaunchedEffect
-    val existingMessages = llmViewModel.uiState.value.messagesByModel[selectedModel.name]
-    if (!existingMessages.isNullOrEmpty()) return@LaunchedEffect  // already loaded for this model
-
     val convId = if (conversationId != null) {
       conversationId
     } else if (autoResumeConversation) {
@@ -135,6 +132,10 @@ fun ChatView(
     } else {
       null
     }
+
+    // This effect runs only when the target conversation or model changes.
+    // Replace old in-memory messages so the prompt and persistent KV session match.
+    llmViewModel.clearAllMessages(model = selectedModel)
 
     if (convId != null) {
       Log.d(TAG, "Loading conversation history for: $convId (model=${selectedModel.name})")
