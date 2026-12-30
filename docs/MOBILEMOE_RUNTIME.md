@@ -49,7 +49,6 @@ The S/M/L PTE weights are approximately 0.95 GB / 2.12 GB / 4.01 GB. The PTE fil
 - This runtime does not claim that a PTE model can run with the stock ExecuTorch AAR.
 - The custom JNI library is built for `arm64-v8a`; PTE initialization reports an explicit error on other ABIs.
 - A successful build verifies compilation and packaging, not performance or memory safety on every phone. Device inference and PSS/token-throughput measurements remain separate acceptance tests.
- 
 
 ## PTE KV persistence boundary
 

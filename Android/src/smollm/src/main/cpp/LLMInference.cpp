@@ -663,8 +663,7 @@ LLMInference::completionLoop() {
 
     const size_t keep = max_stop_length > 0 ? max_stop_length - 1 : 0;
     if (stop_window.size() > keep) {
-        _stopSequenceTail.assign(stop_window.end() - static_cast<std::ptrdiff_t>(keep),
-                                  stop_window.end());
+        _stopSequenceTail = stop_window.substr(stop_window.size() - keep);
     } else {
         _stopSequenceTail = std::move(stop_window);
     }
