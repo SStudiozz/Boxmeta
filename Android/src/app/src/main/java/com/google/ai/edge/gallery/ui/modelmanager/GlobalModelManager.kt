@@ -161,6 +161,7 @@ fun GlobalModelManager(
           // MobileMoE is a bundle: model.pte plus its Hugging Face tokenizer files.
           if (fileName != null && fileName.endsWith(".pte", ignoreCase = true)) {
             selectedLocalModelFileUri.value = uri
+            selectedTokenizerFolderUri.value = null
             tokenizerFolderPickerLauncher.launch(null)
           }
           // Show warning for model file types not supported by this importer.
