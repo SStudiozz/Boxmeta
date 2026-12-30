@@ -9,6 +9,9 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 
+# Import the same linker helper functions used by ExecuTorch's own runner build.
+include("${EXECUTORCH_ROOT}/tools/cmake/Utils.cmake")
+
 # Cross-compile lookup mirrors ExecuTorch's own Android Llama runner build.
 list(APPEND CMAKE_FIND_ROOT_PATH "${CMAKE_PREFIX_PATH}")
 find_package(executorch CONFIG REQUIRED FIND_ROOT_PATH_BOTH)
