@@ -1,6 +1,7 @@
 #include <jni.h>
 
 #include <algorithm>
+#include <atomic>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -18,6 +19,7 @@ using executorch::extension::llm::TextLLMRunner;
 
 struct MobileMoEHandle {
     std::unique_ptr<TextLLMRunner> runner;
+    std::atomic<bool> stopRequested{false};
 };
 
 std::string fromJava(JNIEnv* env, jstring value) {
@@ -87,7 +89,8 @@ Java_com_google_ai_edge_gallery_runtime_MobileMoEBridge_nativeGenerate(
     JNIEnv* env, jobject, jlong pointer, jstring prompt, jint maxNewTokens,
     jfloat temperature, jobject callback) {
     MobileMoEHandle* handle = getHandle(env, pointer);
-    if (handle == nullptr) return JNI_FALSE;
+    if (handle == nullptr) return -1;
+    handle->stopRequested.store(false);
 
     try {
         const std::string input = fromJava(env, prompt);
@@ -121,16 +124,22 @@ Java_com_google_ai_edge_gallery_runtime_MobileMoEBridge_nativeGenerate(
                 }
             });
 
-        if (env->ExceptionCheck()) return JNI_FALSE;
+        if (env->ExceptionCheck()) return -1;
+        if (handle->stopRequested.exchange(false)) {
+            // A stopped turn may have only partially advanced the KV cache.
+            // Reset it so the next request starts from a clean BOS prompt.
+            handle->runner->reset();
+            return 1;
+        }
         if (error != executorch::runtime::Error::Ok) {
             throw std::runtime_error(
                 "MobileMoE generation failed (ExecuTorch error " +
                 std::to_string(static_cast<int>(error)) + ")");
         }
-        return JNI_TRUE;
+        return 0;
     } catch (const std::exception& error) {
         throwJava(env, error.what());
-        return JNI_FALSE;
+        return -1;
     }
 }
 
@@ -138,14 +147,20 @@ extern "C" JNIEXPORT void JNICALL
 Java_com_google_ai_edge_gallery_runtime_MobileMoEBridge_nativeStop(
     JNIEnv* env, jobject, jlong pointer) {
     MobileMoEHandle* handle = getHandle(env, pointer);
-    if (handle != nullptr) handle->runner->stop();
+    if (handle != nullptr) {
+        handle->stopRequested.store(true);
+        handle->runner->stop();
+    }
 }
 
 extern "C" JNIEXPORT void JNICALL
 Java_com_google_ai_edge_gallery_runtime_MobileMoEBridge_nativeReset(
     JNIEnv* env, jobject, jlong pointer) {
     MobileMoEHandle* handle = getHandle(env, pointer);
-    if (handle != nullptr) handle->runner->reset();
+    if (handle != nullptr) {
+        handle->stopRequested.store(false);
+        handle->runner->reset();
+    }
 }
 
 extern "C" JNIEXPORT void JNICALL
