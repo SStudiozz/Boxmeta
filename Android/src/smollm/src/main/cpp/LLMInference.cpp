@@ -354,7 +354,9 @@ LLMInference::~LLMInference() {
 
 std::string
 LLMInference::benchModel(int pp, int tg, int pl, int nr) {
-    g_batch     = llama_batch_init(pp, 0, pl);
+    // Benchmark batches use the same configured capacity as normal inference.
+    // Keep sequence capacity for the generation benchmark's parallel lanes.
+    g_batch     = llama_batch_init(static_cast<int32_t>(_nBatch), 0, pl);
     auto pp_avg = 0.0;
     auto tg_avg = 0.0;
     auto pp_std = 0.0;
@@ -363,17 +365,24 @@ LLMInference::benchModel(int pp, int tg, int pl, int nr) {
     int i, j;
     int nri;
     for (nri = 0; nri < nr; nri++) {
-        common_batch_clear(g_batch);
-        const int n_tokens = pp;
-        for (i = 0; i < n_tokens; i++) {
-            common_batch_add(g_batch, 1, i, { 0 }, false);
-        }
-        g_batch.logits[g_batch.n_tokens - 1] = true;
         llama_memory_clear(llama_get_memory(this->_ctx), false);
 
         const auto t_pp_start = ggml_time_us();
-        if (llama_decode(this->_ctx, g_batch) != 0) {
-            LOGe("llama_decode() failed during prompt processing");
+        int promptOffset = 0;
+        while (promptOffset < pp) {
+            common_batch_clear(g_batch);
+            const int chunkSize = std::min<int>(
+                static_cast<int>(_nBatch), pp - promptOffset);
+            for (i = 0; i < chunkSize; i++) {
+                const int promptPosition = promptOffset + i;
+                common_batch_add(
+                    g_batch, 1, promptPosition, { 0 }, promptPosition + 1 == pp);
+            }
+            if (llama_decode(this->_ctx, g_batch) < 0) {
+                LOGe("llama_decode() failed during prompt processing");
+                break;
+            }
+            promptOffset += chunkSize;
         }
         const auto t_pp_end = ggml_time_us();
 
