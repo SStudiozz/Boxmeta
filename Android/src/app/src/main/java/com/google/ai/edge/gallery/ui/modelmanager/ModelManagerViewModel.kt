@@ -1260,6 +1260,18 @@ constructor(
           supportThinking = llmSupportThinking,
         )
         .toMutableList()
+    // Only imported GGUF models use this llama.cpp-specific tuning option.
+    if (info.fileName.endsWith(".gguf", ignoreCase = true)) {
+      configs.add(
+        NumberSliderConfig(
+          key = ConfigKeys.MAX_BATCH_SIZE,
+          sliderMin = 32f,
+          sliderMax = 2048f,
+          defaultValue = 512f,
+          valueType = ValueType.INT,
+        )
+      )
+    }
     val model =
       Model(
         name = info.fileName,
