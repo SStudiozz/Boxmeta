@@ -23,7 +23,7 @@ internal class MobileMoEEngine(
         onToken: (String) -> Unit,
     ) {
         check(handle != 0L) { "MobileMoE model is closed" }
-        val prompt = buildPrompt(input)
+        val prompt = MobileMoEChatPrompt.forUserMessage(input, firstTurn)
         val completed = bridge.nativeGenerate(
             handle,
             prompt,
@@ -56,14 +56,6 @@ internal class MobileMoEEngine(
         }
     }
 
-    private fun buildPrompt(input: String): String {
-        require(input.isNotBlank()) { "Message cannot be empty" }
-        val prefix = if (firstTurn) "<|begin_of_text|>" else ""
-        return prefix +
-            "<|header_start|>user<|header_end|>\n\n" +
-            input +
-            "<|eot|><|header_start|>assistant<|header_end|>\n\n"
-    }
 
     companion object {
         fun validateFiles(modelPath: String): String {
