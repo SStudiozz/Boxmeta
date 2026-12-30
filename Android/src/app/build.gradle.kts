@@ -88,6 +88,7 @@ dependencies {
   implementation(libs.androidx.lifecycle.process)
   implementation(libs.androidx.security.crypto)
   implementation(libs.androidx.webkit)
+  implementation("androidx.documentfile:documentfile:1.1.0")
   implementation(libs.litertlm)
   implementation(libs.commonmark)
   implementation(libs.richtext)
