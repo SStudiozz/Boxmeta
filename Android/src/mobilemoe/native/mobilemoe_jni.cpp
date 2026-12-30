@@ -111,7 +111,7 @@ Java_com_google_ai_edge_gallery_runtime_MobileMoEBridge_nativeGenerate(
         GenerationConfig config{};
         config.echo = false;
         config.max_new_tokens = maxNewTokens;
-        config.temperature = std::clamp(static_cast<float>(temperature), 0.0f, 2.0f);
+        config.temperature = std::clamp(static_cast<float>(temperature), 0.0f, 1.0f);
 
         const auto error = handle->runner->generate(
             input, config,
