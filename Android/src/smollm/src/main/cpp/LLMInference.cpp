@@ -124,7 +124,7 @@ LLMInference::loadModel(const char *model_path, float minP, float temperature, f
         struct stat modelStat{};
         if (stat(model_path, &modelStat) == 0) {
             std::ostringstream identity;
-            identity << "box-llama-kv-v1|" << model_path << '|'
+            identity << "box-llama-kv-v2|" << model_path << '|'
                      << modelStat.st_dev << '|' << modelStat.st_ino << '|'
                      << modelStat.st_size << '|' << modelStat.st_mtime << '|'
                      << llama_n_ctx(_ctx) << '|' << _nBatch << '|' << nThreads << '|'
@@ -319,9 +319,16 @@ LLMInference::loadPersistentCache() {
 
     std::vector<llama_token> cachedTokens(static_cast<size_t>(llama_n_ctx(_ctx)));
     size_t tokenCount = 0;
-    if (!llama_state_load_file(_ctx, _cacheFilePath.c_str(), cachedTokens.data(),
-                               cachedTokens.size(), &tokenCount) ||
-        tokenCount == 0 || tokenCount > _promptTokens.size()) {
+    bool loaded = false;
+    try {
+        loaded = llama_state_load_file(_ctx, _cacheFilePath.c_str(), cachedTokens.data(),
+                                       cachedTokens.size(), &tokenCount);
+    } catch (const std::exception & error) {
+        LOGw("discarding unreadable KV snapshot: %s", error.what());
+    }
+    // The final token is deliberately excluded from snapshots so decoding it
+    // after restore reconstructs the logits that llama_state files do not store.
+    if (!loaded || tokenCount == 0 || tokenCount >= _promptTokens.size()) {
         llama_memory_clear(llama_get_memory(_ctx), false);
         std::remove(_cacheFilePath.c_str());
         std::remove(metaPath.c_str());
@@ -344,15 +351,35 @@ LLMInference::loadPersistentCache() {
 
 void
 LLMInference::savePersistentCache() {
-    if (_cacheFilePath.empty() || _cacheIdentity.empty() || _kvTokens.empty()) return;
+    if (_cacheFilePath.empty() || _cacheIdentity.empty() || _kvTokens.size() < 2) return;
+
+    // llama_state_save_file persists KV memory, not the last-token logits.
+    // Remove the final processed token and omit it from the token list so it
+    // is decoded again after restore, producing fresh logits.
+    const llama_pos lastPosition = static_cast<llama_pos>(_kvTokens.size() - 1);
+    if (llama_memory_seq_pos_max(llama_get_memory(_ctx), 0) != lastPosition ||
+        !llama_memory_seq_rm(llama_get_memory(_ctx), 0, lastPosition, -1)) {
+        LOGw("skipping KV snapshot: final token could not be removed safely");
+        return;
+    }
+    _kvTokens.pop_back();
+    _nextTokenPosition = static_cast<llama_pos>(_kvTokens.size());
+    _nCtxUsed = static_cast<int>(llama_memory_seq_pos_max(llama_get_memory(_ctx), 0) + 1);
+    if (_kvTokens.empty()) return;
+
     const std::string tempPath = _cacheFilePath + ".tmp";
     const std::string metaPath = _cacheFilePath + ".meta";
     const std::string metaTempPath = metaPath + ".tmp";
     std::remove(tempPath.c_str());
     std::remove(metaTempPath.c_str());
 
-    if (!llama_state_save_file(_ctx, tempPath.c_str(), _kvTokens.data(), _kvTokens.size())) {
-        LOGe("failed to save persistent KV state");
+    bool saved = false;
+    try {
+        saved = llama_state_save_file(_ctx, tempPath.c_str(), _kvTokens.data(), _kvTokens.size());
+    } catch (const std::exception & error) {
+        LOGe("failed to save persistent KV state: %s", error.what());
+    }
+    if (!saved) {
         std::remove(tempPath.c_str());
         return;
     }
