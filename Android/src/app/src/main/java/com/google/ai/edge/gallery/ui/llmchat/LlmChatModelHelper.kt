@@ -375,8 +375,10 @@ object LlmChatModelHelper : LlmModelHelper {
       contents.add(Content.AudioBytes(audioClip))
     }
     // add the text after image and audio for the accurate last token
-    if (input.trim().isNotEmpty()) {
-      contents.add(Content.Text(input))
+    if (effectiveInput.trim().isNotEmpty()) {
+      // Put the restored transcript after multimodal payloads, preserving the model's
+      // "last text is the user query" prompt convention.
+      contents.add(Content.Text(effectiveInput))
     }
 
     fun finishInferenceSuccessfully() {
@@ -399,24 +401,28 @@ object LlmChatModelHelper : LlmModelHelper {
         // Stop/failure may have advanced KV partially. Replace it so the next turn
         // rebuilds from the last persisted transcript rather than reusing stale state.
         synchronized(instance.sessionLock) {
-          val replacement = runCatching {
-            synchronized(conversationCreationLock) {
-              ExperimentalFlags.enableConversationConstrainedDecoding =
-                instance.enableConversationConstrainedDecoding
-              try {
-                instance.engine.createConversation(instance.conversationConfig)
-              } finally {
-                ExperimentalFlags.enableConversationConstrainedDecoding = false
+          // A late callback from a switched-away session must not replace the new
+          // session's Conversation or clear its cache identity.
+          if (instance.conversation === conversation) {
+            val replacement = runCatching {
+              synchronized(conversationCreationLock) {
+                ExperimentalFlags.enableConversationConstrainedDecoding =
+                  instance.enableConversationConstrainedDecoding
+                try {
+                  instance.engine.createConversation(instance.conversationConfig)
+                } finally {
+                  ExperimentalFlags.enableConversationConstrainedDecoding = false
+                }
               }
+            }.getOrNull()
+            if (replacement != null) {
+              val previous = instance.conversation
+              instance.conversation = replacement
+              instance.sessionInitialized = false
+              instance.activeSessionId = null
+              instance.lastCumulativeDecodeTokens.set(0L)
+              runCatching { previous.close() }
             }
-          }.getOrNull()
-          if (replacement != null) {
-            val previous = instance.conversation
-            instance.conversation = replacement
-            instance.sessionInitialized = false
-            instance.activeSessionId = null
-            instance.lastCumulativeDecodeTokens.set(0L)
-            runCatching { previous.close() }
           }
         }
       } finally {
@@ -477,7 +483,9 @@ object LlmChatModelHelper : LlmModelHelper {
                   "wall_clock_tps=${String.format(java.util.Locale.US, "%.2f", wallClockTokensPerSecond)} " +
                   "kv_tokens=$kvTokenCount elapsed_s=${String.format(java.util.Locale.US, "%.2f", elapsedSeconds)}",
               )
-              if (allowContinuation && hitOutputLimit && !cleanupCalled.get()) {
+              if (allowContinuation && hitOutputLimit && !cleanupCalled.get() &&
+                instance.conversation === conversation
+              ) {
                 Log.i(TAG, "LiteRT output cap reached; continuing once for 15 tokens.")
                 sendPass(
                   Contents.of(
@@ -505,9 +513,7 @@ object LlmChatModelHelper : LlmModelHelper {
     }
 
     sendPass(
-      passContents = Contents.of(contents.map { item ->
-        if (item is Content.Text) Content.Text(effectiveInput) else item
-      }),
+      passContents = Contents.of(contents),
       passTokenLimit = maxOutputTokens,
       allowContinuation = true,
     )
