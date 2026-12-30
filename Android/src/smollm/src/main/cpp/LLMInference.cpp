@@ -55,7 +55,7 @@ LLMInference::loadModel(const char *model_path, float minP, float temperature, f
     ctx_params.n_batch = box_effective_batch_size(
         static_cast<uint64_t>(contextSize), static_cast<uint32_t>(maxBatchSize));
 #else
-    const long safeBatchSize = std::clamp<long>(maxBatchSize, 32L, 4096L);
+    const long safeBatchSize = std::max<long>(32L, std::min<long>(maxBatchSize, 4096L));
     ctx_params.n_batch = static_cast<uint32_t>(std::min<long>(contextSize, safeBatchSize));
 #endif
     LOGi("llama batch size = %u (requested max = %d)", ctx_params.n_batch, maxBatchSize);
