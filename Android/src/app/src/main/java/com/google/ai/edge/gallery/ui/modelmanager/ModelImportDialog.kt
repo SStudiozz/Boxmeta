@@ -173,15 +173,23 @@ fun ModelImportDialog(
               it.key == ConfigKeys.SUPPORT_THINKING
           }
           .map { config ->
-            if (config.key == ConfigKeys.COMPATIBLE_ACCELERATORS) {
-              SegmentedButtonConfig(
-                key = ConfigKeys.COMPATIBLE_ACCELERATORS,
-                defaultValue = Accelerator.CPU.label,
-                options = listOf(Accelerator.CPU.label),
-                allowMultiple = true,
-              )
-            } else {
-              config
+            when (config.key) {
+              ConfigKeys.COMPATIBLE_ACCELERATORS ->
+                SegmentedButtonConfig(
+                  key = ConfigKeys.COMPATIBLE_ACCELERATORS,
+                  defaultValue = Accelerator.CPU.label,
+                  options = listOf(Accelerator.CPU.label),
+                  allowMultiple = true,
+                )
+              ConfigKeys.DEFAULT_TEMPERATURE ->
+                NumberSliderConfig(
+                  key = ConfigKeys.DEFAULT_TEMPERATURE,
+                  sliderMin = 0f,
+                  sliderMax = 1f,
+                  defaultValue = DEFAULT_TEMPERATURE.coerceIn(0f, 1f),
+                  valueType = ValueType.FLOAT,
+                )
+              else -> config
             }
           }
       }
