@@ -40,6 +40,11 @@ private:
     int64_t _responseGenerationTime = 0;
     int _responseNumTokens = 0;
     int _nCtxUsed = 0;
+    uint32_t _nBatch = 512;
+    llama_pos _promptStartPosition = 0;
+    llama_pos _nextTokenPosition = 0;
+    bool _promptPrefillComplete = false;
+    bool _contextLimitReached = false;
 
     llama_batch g_batch;
 
