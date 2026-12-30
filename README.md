@@ -11,11 +11,8 @@
 [![Hybrid Engine](https://img.shields.io/badge/Engine-LiteRT%20%2B%20llama.cpp-BD93F9.svg)]()
 [![llama.cpp](https://img.shields.io/badge/llama.cpp-GGUF-FFB86C.svg)](https://github.com/ggerganov/llama.cpp)
 [![stable-diffusion.cpp](https://img.shields.io/badge/stable--diffusion.cpp-GGUF-FFB86C.svg)](https://github.com/leejet/stable-diffusion.cpp)
-[![whisper.cpp](https://img.shields.io/badge/whisper.cpp-STT-FFB86C.svg)](https://github.com/ggerganov/whisper.cpp)
 [![LiteRT](https://img.shields.io/badge/LiteRT-NPU-FF79C6.svg)](https://ai.google.dev/edge/litert)
 [![GGUF Import](https://img.shields.io/badge/GGUF-Import-50FA7B.svg)]()
-[![Snapdragon NPU](https://img.shields.io/badge/Snapdragon-NPU%208Gen2%2F3%2FElite-FF79C6.svg)](https://www.qualcomm.com/products/mobile/snapdragon)
-[![Google Tensor G5](https://img.shields.io/badge/Google%20Tensor%20G5-TPU%20(Pixel%2010)-FF79C6.svg)](https://store.google.com/gb/category/phones)
 [![Google Tensor G6](https://img.shields.io/badge/Google%20Tensor%20G6-TPU%20(Pixel%2011)-FF79C6.svg)](https://store.google.com/gb/category/phones)
 [![MediaTek](https://img.shields.io/badge/MediaTek-NPU-FF79C6.svg)](https://www.mediatek.com/)
 [![Gemini Nano](https://img.shields.io/badge/Gemini%20Nano-ML%20Kit%20%C2%B7%20NPU-FF79C6.svg)](https://developers.google.com/ml-kit/language/gemini-nano)
@@ -268,7 +265,7 @@ Built [OfflineLLM](https://github.com/jegly/OfflineLLM) first — a privacy-firs
 
 
 
-Box is an Android app for running AI entirely on-device — chat, voice mode, image generation, image upscaling, speech-to-text, text-to-speech, document analysis, and vision, all without a network connection. It inherits the full feature set of the upstream Google AI Edge Gallery and layers on top: encrypted conversations, biometric lock, hard offline mode, and three additional native inference engines (llama.cpp, stable-diffusion.cpp, whisper.cpp) alongside LiteRT.
+Box is an Android app for running AI entirely on-device — chat, voice mode, image generation, image upscaling, speech-to-text, text-to-speech, document analysis, and vision, all without a network connection. It inherits the full feature set of the upstream Google AI Edge Gallery and layers on top: encrypted conversations, biometric lock, hard offline mode, and two additional native inference engines (llama.cpp and stable-diffusion.cpp) alongside LiteRT.
 
 # Box: chat, images, voice, music and more, all in one box on your phone
 
@@ -300,7 +297,6 @@ Box is an Android app for running AI entirely on-device — chat, voice mode, im
   <tr>
     <td align="center"><img src="images/box_screenshots/Text_To_Speech.png" width="400"/><br/><sub>Text to Speech</sub></td>
     <td align="center"><img src="images/box_screenshots/Voice_Input.png" width="400"/><br/><sub>Voice Input</sub></td>
-    <td align="center"><img src="images/box_screenshots/Whisper_Scribe.png" width="400"/><br/><sub>Whisper Scribe</sub></td>
   </tr>
   <tr>
     <td align="center"><img src="images/box_screenshots/Image_Gen.png" width="400"/><br/><sub>Image Generation</sub></td>
@@ -326,9 +322,9 @@ Box started off as a fork of [Google AI Edge Gallery](https://github.com/google-
 
 | Area | What Box adds |
 |---|---|
-| Inference engines | llama.cpp (GGUF LLMs, full Vulkan GPU offload), stable-diffusion.cpp (image gen), whisper.cpp (STT) alongside LiteRT |
+| Inference engines | llama.cpp (GGUF LLMs, full Vulkan GPU offload) and stable-diffusion.cpp (image generation) alongside LiteRT |
 | Model import | Import any local GGUF file — not limited to the curated download list |
-| NPU / TPU | All Snapdragon / Tensor / MediaTek variants bundled in one APK (upstream ships per-SoC) |
+| NPU / TPU | MediaTek dispatch bundled; CPU fallback remains available |
 | Box Assist | Spoken camera assistance for blind and low-vision users — Live object/proximity callouts, Reading (OCR aloud), Describe (scene answers, spoken as generated), voice questions. One bundled download, autofocus + auto-flashlight, volume-button controls, TalkBack-friendly, fully offline |
 | Voice mode / Vision mode | Free talk (continuous hands-free loop) and Vision talk (live camera + voice) |
 | Image generation | On-device Stable Diffusion via GGUF, plus **Bonsai Image 4B** (512×512, recommended), **FLUX.2 klein (4B)**, **Z-Image Turbo** and **iris-3b Turbo** (768×768) diffusion via LiteRT |
@@ -336,7 +332,7 @@ Box started off as a fork of [Google AI Edge Gallery](https://github.com/google-
 | Erase (inpainting) | Paint over anything in a photo and MI-GAN removes it — brush size, iterative erase, save to gallery (bundled, offline) |
 | Music & sound generation | Generate music and sound effects from a text prompt, fully offline — quick clips, higher-quality audio, or long-form pieces up to ~3 minutes (**Sound** tab) |
 | Image upscaling | AI super-resolution — enlarge any photo 4× on-device (XLSR / Real-ESRGAN / EDSR via LiteRT), models bundled, fully offline |
-| Speech-to-text | On-device Whisper STT, plus **SenseVoice** for fast multilingual transcription (Chinese / English / Japanese / Korean / Cantonese, ~5× faster than Whisper) |
+| Speech-to-text | Android SpeechRecognizer dictation and recorded audio input for models that support audio |
 | Text-to-speech | **Supertonic** multilingual on-device TTS (5 languages, multiple voices) alongside Piper / Kokoro |
 | Document analysis | Attach text files (`.txt`, `.md`, `.csv`, `.kt`, etc.) directly in chat |
 | Document Q&A | RAG pipeline: import PDFs, embed with MiniLM on-device, ask questions grounded in document content — answers cite their source passages |
@@ -398,7 +394,7 @@ Straighten a photograph of a curved or crumpled page so the text lies flat — u
 Redraw a portrait photo as a pencil line drawing, using U²-Net via LiteRT. Works best on a single, well-lit, centred face. Downloaded on first use.
 
 ### Voice Input
-On-device speech-to-text using [whisper.cpp](https://github.com/ggerganov/whisper.cpp) or **SenseVoice** ([Sherpa-ONNX](https://github.com/k2-fsa/sherpa-onnx)). Tap to record, tap to transcribe. Copy or clear results. Whisper supports Tiny through Large-v3 in multiple languages; **SenseVoice** adds fast multilingual transcription (Chinese / English / Japanese / Korean / Cantonese, ~5× faster than Whisper) with a live preview, a multi-message log, and optional emotion/event tags. Audio never leaves the device.
+Voice dictation uses Android’s `SpeechRecognizer`. The chat also supports recording audio clips and passing them to models that accept audio input.
 
 ### Text-to-Speech
 On-device speech synthesis straight from text. **Supertonic** offers lightweight multilingual TTS (English / Korean / Spanish / Portuguese / French) with multiple built-in voices and adjustable speed, alongside Piper and Kokoro voices. Fully offline — text never leaves the device.
@@ -421,7 +417,7 @@ Three toggles in AI Chat control it:
 - **🔊 Speaker** — AI replies spoken aloud, sentence by sentence as they generate
 - **📹 Camera** — live vision mode (see below)
 
-Enable **Real-time voice reply** in Settings for sentence-by-sentence speech as the model generates. Works out of the box with Android's built-in speech and TTS — load a Whisper or Piper model for higher quality.
+Enable **Real-time voice reply** in Settings for sentence-by-sentence speech as the model generates. Works out of the box with Android's built-in speech and TTS — use a compatible Android TTS engine or Piper for higher-quality speech.
 
 > **De-Googled ROMs (GrapheneOS, CalyxOS, LineageOS without GApps):** Use the **custom-rom-support** APK — it includes Piper TTS (Amy) as a built-in download in the Voice tab, so no third-party TTS app is needed. If you're on the Main build, install a TTS engine from F-Droid (e.g. [RHVoice](https://f-droid.org/packages/com.github.olga_yakovleva.rhvoice.android/) or [eSpeak NG](https://f-droid.org/packages/com.reecedunn.espeak/)) and set it as default in **Android Settings → Accessibility → Text-to-speech**.
 
@@ -497,7 +493,7 @@ cd box/Android
 ./gradlew :app:assembleDebug
 ```
 
-The `--recurse-submodules` flag is required to pull llama.cpp, stable-diffusion.cpp, and whisper.cpp submodules. The first build compiles all three native libraries from source — expect 15–25 minutes. 
+The `--recurse-submodules` flag is required to pull llama.cpp and stable-diffusion.cpp. The first build compiles both native libraries from source. 
 
 Open `Android/` in Android Studio and run on a physical device for best performance.
 
@@ -533,11 +529,9 @@ Open `Android/` in Android Studio and run on a physical device for best performa
 - **Room + SQLCipher** — encrypted persistence
 - **LiteRT-LM** — LiteRT inference runtime for LLMs (GPU + NPU/TPU)
 - **LiteRT (CompiledModel)** — runs the bundled `.tflite` vision models (image upscaling, Identify/PlantNet/DM-Count, MI-GAN erase, Box Assist Live) and the Bonsai / FLUX.2 klein / Z-Image / iris-3b diffusion pipelines
-- **Qualcomm QNN / QAIRT 2.47** — Hexagon NPU runtime (V69–V81, bundled)
-- **LiteRT NPU dispatch** — auto-selects Qualcomm / Google Tensor / MediaTek at runtime
+- **LiteRT NPU dispatch** — MediaTek provider retained; CPU fallback remains available
 - **llama.cpp** — GGUF LLM inference (git submodule)
 - **stable-diffusion.cpp** — GGUF image generation (git submodule)
-- **whisper.cpp** — on-device speech-to-text (git submodule)
 - **Sherpa-ONNX (k2-fsa)** — on-device speech engine: SenseVoice STT and Supertonic / Piper / Kokoro TTS (both branches)
 
 
@@ -574,8 +568,6 @@ always welcome.
 **[llama.cpp](https://github.com/ggerganov/llama.cpp)** — Georgi Gerganov and the llama.cpp contributors for making high-performance on-device LLM inference accessible to everyone.
 
 **[stable-diffusion.cpp](https://github.com/leejet/stable-diffusion.cpp)** — leejet and contributors for the C++ Stable Diffusion implementation that powers on-device image generation.
-
-**[whisper.cpp](https://github.com/ggerganov/whisper.cpp)** — Georgi Gerganov and contributors for the Whisper speech-to-text port.
 
 **[LiteRT / TensorFlow Lite](https://ai.google.dev/edge/litert)** — the Google teams behind LiteRT (formerly TFLite) and the NPU/GPU delegate infrastructure.
 
@@ -623,7 +615,6 @@ Licensed under the Apache License, Version 2.0
 - [Upstream: google-ai-edge/gallery](https://github.com/google-ai-edge/gallery)
 - [llama.cpp](https://github.com/ggml-org/llama.cpp)
 - [stable-diffusion.cpp](https://github.com/leejet/stable-diffusion.cpp)
-- [whisper.cpp](https://github.com/ggerganov/whisper.cpp)
 - [LiteRT-LM](https://github.com/google-ai-edge/LiteRT-LM)
 - [LiteRT NPU docs](https://ai.google.dev/edge/litert/next/litert_lm_npu)
 - [Qualcomm QAIRT SDK](https://softwarecenter.qualcomm.com)

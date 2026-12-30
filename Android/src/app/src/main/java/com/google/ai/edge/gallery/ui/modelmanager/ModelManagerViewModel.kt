@@ -1009,7 +1009,7 @@ constructor(
           for (taskType in allowedModel.taskTypes) {
             val task = curTasks.find { it.id == taskType }
             // Guard against duplicates when loadModelAllowlist() is called more than once
-            // (e.g. activity recreation). Tasks like WhisperTask/ImageGenTask pre-populate
+            // (e.g. activity recreation). Tasks like ImageGenTask pre-populate
             // their models list in the constructor, so we must not clear it wholesale.
             if (task != null && task.models.none { it.name == model.name }) {
               task.models.add(model)
