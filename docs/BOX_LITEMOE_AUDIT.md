@@ -65,3 +65,11 @@ Implement a per-model, per-conversation cache under app-private files:
 - Test model load, generation, cancellation, reset, process restart, and corrupt-cache recovery.
 - Benchmark prompt-processing tokens/sec, generation tokens/sec, peak PSS/RSS, cold/warm load time, battery/thermal behavior, APK size, and cache hit/miss latency.
 - Do not claim speedups without target-device measurements.
+
+
+## User-confirmed target priorities (2026-12-30)
+- Remove Qualcomm-specific QNN libraries and Qualcomm LiteRT dispatch as well as Google Tensor dispatch. The target is a lean MediaTek-first build; keep MediaTek code only where it is genuinely compatible and retain a CPU fallback. Trace all references before deleting native binaries so the app does not fail at load time.
+- Add an app-level render scale / low-resolution mode. Lower-resolution render targets and appropriately scaled raster assets can reduce GPU work and graphics-buffer memory, potentially leaving more system RAM available to inference. Measure actual PSS and GPU memory where available; this is not a guaranteed increase in model token throughput.
+- Make the render scale configurable (e.g. Native / 75% / 50%) and keep text/UI layout legible. Prefer scaling expensive image/canvas/surface rendering rather than shrinking Compose text and touch targets.
+- Optimize total memory headroom for concurrent inference: measure app baseline PSS before and after disabling optional media features, then measure model load and peak inference memory.
+- Qualcomm and Google Tensor are both out of the target hardware scope. Do not retain either backend merely for theoretical device coverage.
