@@ -1280,6 +1280,13 @@ constructor(
     val model =
       Model(
         name = info.fileName,
+        displayName = if (info.fileName.endsWith(".pte", ignoreCase = true)) info.fileName.removeSuffix(".pte") else "",
+        info =
+          if (info.fileName.endsWith(".pte", ignoreCase = true)) {
+            "ExecuTorch MobileMoE PTE runtime (ExecuTorch 1.6.0, ARM64 CPU). Text-only. Distributed under Meta's FAIR Noncommercial Research License."
+          } else {
+            ""
+          },
         url = "",
         configs = configs,
         sizeInBytes = info.fileSize,
