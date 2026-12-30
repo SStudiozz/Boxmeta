@@ -31,8 +31,9 @@ Status: source cleanup committed; build/device verification still required. The 
 
 ## Phase 3 — inference memory optimization (medium)
 
-1. Separate llama.cpp context length from batch size (implemented: context remains unchanged and prompt batch is capped at 512 tokens; benchmark the trade-off before tuning further).
-2. Add measured low-memory batch defaults and explicit user overrides where safe.
+1. Separate llama.cpp context length from batch size (implemented: context remains unchanged).
+2. Expose a per-imported-GGUF maximum prompt batch setting (32–2048, default 512); benchmark the trade-off before tuning further.
+3. Add an optional Rust batch-policy static library behind `BOX_ENABLE_RUST_BATCH_POLICY`; the C++ fallback remains the default until Rust Android targets are installed and verified.
 3. Preserve GGUF mmap; do not enable mlock by default.
 4. Instrument actual PSS and generation throughput across context sizes.
 5. Add cache interfaces only after confirming the pinned engine exposes stable state serialization APIs.
