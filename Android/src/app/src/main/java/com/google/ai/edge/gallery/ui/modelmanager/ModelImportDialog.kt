@@ -60,6 +60,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.documentfile.provider.DocumentFile
 import com.google.ai.edge.gallery.R
 import com.google.ai.edge.gallery.common.isPixel10
 import com.google.ai.edge.gallery.data.Accelerator
@@ -304,6 +305,7 @@ fun ModelImportDialog(
 fun ModelImportingDialog(
   uri: Uri,
   info: ImportedModel,
+  tokenizerFolderUri: Uri? = null,
   onDismiss: () -> Unit,
   onDone: (ImportedModel) -> Unit,
 ) {
@@ -320,6 +322,7 @@ fun ModelImportingDialog(
       fileName = info.fileName,
       fileSize = info.fileSize,
       uri = uri,
+      tokenizerFolderUri = tokenizerFolderUri,
       onDone = { onDone(info) },
       onProgress = { progress = it },
       onError = { error = it },
@@ -393,58 +396,86 @@ private fun importModel(
   fileName: String,
   fileSize: Long,
   uri: Uri,
+  tokenizerFolderUri: Uri?,
   onDone: () -> Unit,
   onProgress: (Float) -> Unit,
   onError: (String) -> Unit,
 ) {
-  // TODO: handle error.
   coroutineScope.launch(Dispatchers.IO) {
-    // Get the last component of the uri path as the imported file name.
-    val decodedUri = URLDecoder.decode(uri.toString(), StandardCharsets.UTF_8.name())
-    Log.d(TAG, "importing model from $decodedUri. File name: $fileName. File size: $fileSize")
-
-    // Create <app_external_dir>/imports if not exist.
-    val importsDir = File(context.getExternalFilesDir(null), IMPORTS_DIR)
-    if (!importsDir.exists()) {
-      importsDir.mkdirs()
-    }
-
-    // Import by copying the file over.
-    val outputFile = File(context.getExternalFilesDir(null), "$IMPORTS_DIR/$fileName")
-    val outputStream = FileOutputStream(outputFile)
-    val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
-    var bytesRead: Int
-    var lastSetProgressTs: Long = 0
-    var importedBytes = 0L
-    val inputStream = context.contentResolver.openInputStream(uri)
     try {
-      if (inputStream != null) {
-        while (inputStream.read(buffer).also { bytesRead = it } != -1) {
-          outputStream.write(buffer, 0, bytesRead)
-          importedBytes += bytesRead
+      val decodedUri = URLDecoder.decode(uri.toString(), StandardCharsets.UTF_8.name())
+      Log.d(TAG, "importing model from $decodedUri. File name: $fileName. File size: $fileSize")
 
-          // Report progress every 200 ms.
-          val curTs = System.currentTimeMillis()
-          if (curTs - lastSetProgressTs > 200) {
-            Log.d(TAG, "importing progress: $importedBytes, $fileSize")
-            lastSetProgressTs = curTs
-            if (fileSize != 0L) {
+      val importsDir = File(context.getExternalFilesDir(null), IMPORTS_DIR)
+      if (!importsDir.exists() && !importsDir.mkdirs()) {
+        throw java.io.IOException("Could not create model imports directory")
+      }
+
+      val isPte = fileName.endsWith(".pte", ignoreCase = true)
+      val bundleDir =
+        if (isPte) File(importsDir, fileName.removeSuffix(".pte"))
+        else importsDir
+      if (isPte && bundleDir.exists() && !bundleDir.deleteRecursively()) {
+        throw java.io.IOException("Could not replace the existing MobileMoE bundle")
+      }
+      if (!bundleDir.exists() && !bundleDir.mkdirs()) {
+        throw java.io.IOException("Could not create model bundle directory")
+      }
+
+      val outputFile = if (isPte) File(bundleDir, "model.pte") else File(bundleDir, fileName)
+      val inputStream = context.contentResolver.openInputStream(uri)
+        ?: throw java.io.IOException("Could not open the selected model file")
+      inputStream.use { input ->
+        FileOutputStream(outputFile).use { output ->
+          val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+          var bytesRead: Int
+          var importedBytes = 0L
+          var lastSetProgressTs = 0L
+          while (input.read(buffer).also { bytesRead = it } != -1) {
+            output.write(buffer, 0, bytesRead)
+            importedBytes += bytesRead
+            val now = System.currentTimeMillis()
+            if (now - lastSetProgressTs > 200 && fileSize > 0L) {
+              lastSetProgressTs = now
               onProgress(importedBytes.toFloat() / fileSize.toFloat())
             }
           }
         }
       }
-    } catch (e: Exception) {
-      e.printStackTrace()
-      onError(e.message ?: "Failed to import")
-      return@launch
-    } finally {
-      inputStream?.close()
-      outputStream.close()
+
+      if (isPte) {
+        val folderUri = tokenizerFolderUri
+          ?: throw java.io.IOException("Select the folder containing the MobileMoE tokenizer files")
+        val sourceFolder = DocumentFile.fromTreeUri(context, folderUri)
+          ?: throw java.io.IOException("Could not open the selected tokenizer folder")
+        val requiredFiles = listOf(
+          "tokenizer.json",
+          "tokenizer_config.json",
+          "special_tokens_map.json",
+        )
+        for (name in requiredFiles) {
+          val source = sourceFolder.findFile(name)
+            ?: throw java.io.IOException("Tokenizer bundle is missing $name")
+          if (!source.isFile) {
+            throw java.io.IOException("$name is not a regular file")
+          }
+          val sourceStream = context.contentResolver.openInputStream(source.uri)
+            ?: throw java.io.IOException("Could not read $name")
+          sourceStream.use { input ->
+            FileOutputStream(File(bundleDir, name)).use { output ->
+              input.copyTo(output)
+            }
+          }
+        }
+      }
+
+      Log.d(TAG, "model import done")
+      onProgress(1f)
+      onDone()
+    } catch (error: Exception) {
+      Log.e(TAG, "Model import failed", error)
+      onError(error.message ?: "Failed to import model")
     }
-    Log.d(TAG, "import done")
-    onProgress(1f)
-    onDone()
   }
 }
 
