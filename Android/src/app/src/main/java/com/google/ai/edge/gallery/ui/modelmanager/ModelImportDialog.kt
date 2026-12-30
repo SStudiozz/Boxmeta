@@ -156,9 +156,39 @@ fun ModelImportDialog(
   val fileSize by remember { mutableLongStateOf(info.first) }
   val fileName by remember { mutableStateOf(ensureValidFileName(info.second)) }
 
+  val isMobileMoE = fileName.endsWith(".pte", ignoreCase = true)
+  val importConfigs =
+    remember(isMobileMoE) {
+      if (!isMobileMoE) {
+        IMPORT_CONFIGS_LLM
+      } else {
+        IMPORT_CONFIGS_LLM
+          .filterNot {
+            it.key == ConfigKeys.DEFAULT_TOPK ||
+              it.key == ConfigKeys.DEFAULT_TOPP ||
+              it.key == ConfigKeys.SUPPORT_IMAGE ||
+              it.key == ConfigKeys.SUPPORT_AUDIO ||
+              it.key == ConfigKeys.SUPPORT_MOBILE_ACTIONS ||
+              it.key == ConfigKeys.SUPPORT_THINKING
+          }
+          .map { config ->
+            if (config.key == ConfigKeys.COMPATIBLE_ACCELERATORS) {
+              SegmentedButtonConfig(
+                key = ConfigKeys.COMPATIBLE_ACCELERATORS,
+                defaultValue = Accelerator.CPU.label,
+                options = listOf(Accelerator.CPU.label),
+                allowMultiple = true,
+              )
+            } else {
+              config
+            }
+          }
+      }
+    }
+
   val initialValues: Map<String, Any> = remember {
     mutableMapOf<String, Any>().apply {
-      for (config in IMPORT_CONFIGS_LLM) {
+      for (config in importConfigs) {
         put(config.key.label, config.defaultValue)
       }
       put(ConfigKeys.NAME.label, fileName)
@@ -203,7 +233,7 @@ fun ModelImportDialog(
           verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
           // Default configs for users to set.
-          ConfigEditorsPanel(configs = IMPORT_CONFIGS_LLM, values = values)
+          ConfigEditorsPanel(configs = importConfigs, values = values)
         }
 
         // Button row.
@@ -231,17 +261,13 @@ fun ModelImportDialog(
                 )
                   as Int
               val defaultTopk =
-                convertValueToTargetType(
-                  value = values.get(ConfigKeys.DEFAULT_TOPK.label)!!,
-                  valueType = ValueType.INT,
-                )
-                  as Int
+                values[ConfigKeys.DEFAULT_TOPK.label]?.let {
+                  convertValueToTargetType(value = it, valueType = ValueType.INT) as Int
+                } ?: DEFAULT_TOPK
               val defaultTopp =
-                convertValueToTargetType(
-                  value = values.get(ConfigKeys.DEFAULT_TOPP.label)!!,
-                  valueType = ValueType.FLOAT,
-                )
-                  as Float
+                values[ConfigKeys.DEFAULT_TOPP.label]?.let {
+                  convertValueToTargetType(value = it, valueType = ValueType.FLOAT) as Float
+                } ?: DEFAULT_TOPP
               val defaultTemperature =
                 convertValueToTargetType(
                   value = values.get(ConfigKeys.DEFAULT_TEMPERATURE.label)!!,
@@ -249,29 +275,21 @@ fun ModelImportDialog(
                 )
                   as Float
               val supportImage =
-                convertValueToTargetType(
-                  value = values.get(ConfigKeys.SUPPORT_IMAGE.label)!!,
-                  valueType = ValueType.BOOLEAN,
-                )
-                  as Boolean
+                values[ConfigKeys.SUPPORT_IMAGE.label]?.let {
+                  convertValueToTargetType(value = it, valueType = ValueType.BOOLEAN) as Boolean
+                } ?: false
               val supportAudio =
-                convertValueToTargetType(
-                  value = values.get(ConfigKeys.SUPPORT_AUDIO.label)!!,
-                  valueType = ValueType.BOOLEAN,
-                )
-                  as Boolean
+                values[ConfigKeys.SUPPORT_AUDIO.label]?.let {
+                  convertValueToTargetType(value = it, valueType = ValueType.BOOLEAN) as Boolean
+                } ?: false
               val supportMobileActions =
-                convertValueToTargetType(
-                  value = values.get(ConfigKeys.SUPPORT_MOBILE_ACTIONS.label)!!,
-                  valueType = ValueType.BOOLEAN,
-                )
-                  as Boolean
+                values[ConfigKeys.SUPPORT_MOBILE_ACTIONS.label]?.let {
+                  convertValueToTargetType(value = it, valueType = ValueType.BOOLEAN) as Boolean
+                } ?: false
               val supportThinking =
-                convertValueToTargetType(
-                  value = values.get(ConfigKeys.SUPPORT_THINKING.label)!!,
-                  valueType = ValueType.BOOLEAN,
-                )
-                  as Boolean
+                values[ConfigKeys.SUPPORT_THINKING.label]?.let {
+                  convertValueToTargetType(value = it, valueType = ValueType.BOOLEAN) as Boolean
+                } ?: false
               val importedModel: ImportedModel =
                 ImportedModel.newBuilder()
                   .setFileName(fileName)
