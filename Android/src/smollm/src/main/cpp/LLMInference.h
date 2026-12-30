@@ -52,6 +52,7 @@ private:
     bool _contextLimitReached = false;
     std::string _cacheDirectory;
     std::string _cacheFilePath;
+    std::string _activeCacheFilePath;
     std::string _cacheIdentity;
     bool loadPersistentCache();
     void savePersistentCache();

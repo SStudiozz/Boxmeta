@@ -125,6 +125,7 @@ LLMInference::loadModel(const char *model_path, float minP, float temperature, f
         if (stat(model_path, &modelStat) == 0) {
             std::ostringstream identity;
             identity << "box-llama-kv-v1|" << model_path << '|'
+                     << modelStat.st_dev << '|' << modelStat.st_ino << '|'
                      << modelStat.st_size << '|' << modelStat.st_mtime << '|'
                      << llama_n_ctx(_ctx) << '|' << _nBatch << '|' << nThreads << '|'
                      << (_chatTemplate == nullptr ? "" : _chatTemplate) << '|'
@@ -247,6 +248,7 @@ LLMInference::startCompletion(const char *query) {
     if (!restored) {
         llama_memory_clear(llama_get_memory(_ctx), false);
         _kvTokens.clear();
+        _activeCacheFilePath.clear();
         _promptStartPosition = 0;
     } else {
         _promptStartPosition = static_cast<llama_pos>(_kvTokens.size());
@@ -291,6 +293,16 @@ LLMInference::_isValidUtf8(const char *response) {
 bool
 LLMInference::loadPersistentCache() {
     if (_cacheFilePath.empty() || _cacheIdentity.empty()) return false;
+
+    // Avoid rereading a potentially large state file when this process already
+    // has the same conversation's KV tensors resident in memory.
+    if (_activeCacheFilePath == _cacheFilePath && !_kvTokens.empty() &&
+        _kvTokens.size() <= _promptTokens.size() &&
+        std::equal(_kvTokens.begin(), _kvTokens.end(), _promptTokens.begin())) {
+        LOGi("reusing in-memory KV prefix: %zu tokens", _kvTokens.size());
+        return true;
+    }
+
     const std::string metaPath = _cacheFilePath + ".meta";
     std::ifstream meta(metaPath, std::ios::binary);
     const std::string storedIdentity((std::istreambuf_iterator<char>(meta)),
@@ -359,6 +371,9 @@ LLMInference::savePersistentCache() {
         return;
     }
     prunePersistentCache();
+    struct stat savedState{};
+    _activeCacheFilePath =
+        stat(_cacheFilePath.c_str(), &savedState) == 0 ? _cacheFilePath : "";
 }
 
 void

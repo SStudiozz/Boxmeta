@@ -438,6 +438,8 @@ open class LlmChatViewModelBase() : ChatViewModel() {
       setIsResettingSession(true)
       clearAllMessages(model = model)
       stopResponse(model = model)
+      // Reset is a new conversation: don't attach future messages to the old DB chat.
+      currentConversationId = null
 
       while (true) {
         try {
