@@ -245,8 +245,8 @@ Java_com_google_ai_edge_gallery_runtime_MobileMoEBridge_nativeGenerate(
                     return;
                 }
                 static const std::vector<std::string> endMarkers = {
-                    "<|eot|>", "<|end_of_turn|>", "<|im_end|>",
-                    "<|endoftext|>", "<|eos|>"
+                    "<|eot|>", "<|eot_id|>", "<|end_of_turn|>", "<|im_end|>",
+                    "<|endoftext|>", "<|eos|>", "<|eos_token|>", "</s>"
                 };
                 eosWindow += piece;
                 constexpr size_t longestEndMarker = 16;

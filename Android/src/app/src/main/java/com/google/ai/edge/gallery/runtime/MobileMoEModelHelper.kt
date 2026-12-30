@@ -173,10 +173,13 @@ object MobileMoEModelHelper : LlmModelHelper {
                     }
                     val visiblePiece = piece
                         .replace("<|eot|>", "")
+                        .replace("<|eot_id|>", "")
                         .replace("<|end_of_turn|>", "")
                         .replace("<|im_end|>", "")
                         .replace("<|endoftext|>", "")
                         .replace("<|eos|>", "")
+                        .replace("<|eos_token|>", "")
+                        .replace("</s>", "")
                     if (visiblePiece.isNotEmpty()) resultListener(visiblePiece, false, null)
                 }
             }
