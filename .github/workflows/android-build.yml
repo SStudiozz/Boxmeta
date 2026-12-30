@@ -6,6 +6,7 @@ on:
       - box-lite-moe
     paths:
       - "Android/src/**"
+      - "scripts/**"
       - ".github/workflows/android-build.yml"
   pull_request:
     paths:
@@ -24,7 +25,10 @@ jobs:
   assemble-debug:
     name: Assemble Android debug APK (including native C++)
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 180
+    env:
+      ANDROID_HOME: /usr/local/lib/android/sdk
+      ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
     steps:
       - name: Checkout with required native submodules
         uses: actions/checkout@v4
@@ -46,12 +50,22 @@ jobs:
           SDKMANAGER="$(find "$ANDROID_HOME/cmdline-tools" -type f -name sdkmanager | sort -V | tail -n 1)"
           test -x "$SDKMANAGER"
           yes | "$SDKMANAGER" --licenses
-          "$SDKMANAGER" "platforms;android-36" "build-tools;36.0.0" "ndk;27.2.12479018" "cmake;3.22.1"
+          "$SDKMANAGER" "platforms;android-36" "build-tools;36.0.0" "ndk;27.2.12479018" "ndk;28.2.13676358" "cmake;3.22.1"
+
+      - name: Set up Python 3.12 for ExecuTorch
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Build MobileMoE ExecuTorch 1.6.0 ARM64 JNI runtime
+        run: bash scripts/build-mobilemoe-android.sh
 
       - name: Verify submodules
         run: |
           test -f Android/src/llama.cpp/CMakeLists.txt
           test -f Android/src/stable-diffusion.cpp/CMakeLists.txt
+          test -s Android/src/app/src/main/jniLibs/arm64-v8a/libmobilemoe.so
 
       - name: Assemble debug APK
         working-directory: Android/src
