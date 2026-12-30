@@ -192,10 +192,17 @@ object MobileMoEModelHelper : LlmModelHelper {
                 ).coerceIn(0f, 1f)
 
                 val firstPass = withContext(Dispatchers.IO) {
-                    engine.generate(input, maxTokens, temperature) { piece ->
-                        synchronized(pendingTextLock) { pendingText.append(piece) }
-                        outputSignal.trySend(Unit)
-                    }
+                    engine.generate(
+                        input = input,
+                        maxNewTokens = maxTokens,
+                        temperature = temperature,
+                        onToken = { piece ->
+                            synchronized(pendingTextLock) { pendingText.append(piece) }
+                            outputSignal.trySend(Unit)
+                        },
+                        sessionId = extraContext?.get("kv_cache_session_id"),
+                        historyJson = extraContext?.get("kv_cache_history"),
+                    )
                 }
                 if (firstPass == MobileMoEGenerationOutcome.TOKEN_LIMIT_REACHED) {
                     Log.i(TAG, "MobileMoE response reached its token limit; granting 15 continuation tokens")

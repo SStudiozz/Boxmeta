@@ -57,7 +57,12 @@ private const val TAG = "AGLlmChatModelHelper"
 data class LlmModelInstance(
   val engine: Engine,
   var conversation: Conversation,
+  var conversationConfig: ConversationConfig,
+  var enableConversationConstrainedDecoding: Boolean,
   val lastCumulativeDecodeTokens: AtomicLong = AtomicLong(0L),
+  val sessionLock: Any = Any(),
+  var activeSessionId: String? = null,
+  var sessionInitialized: Boolean = false,
 )
 
 object LlmChatModelHelper : LlmModelHelper {
@@ -141,32 +146,32 @@ object LlmChatModelHelper : LlmModelHelper {
       }
       engine = loadedEngine
 
+      val conversationConfig = ConversationConfig(
+        samplerConfig =
+          if (preferredBackend is Backend.NPU) null else SamplerConfig(
+            topK = topK,
+            topP = topP.toDouble(),
+            temperature = temperature.toDouble(),
+          ),
+        systemInstruction = systemInstruction,
+        tools = tools,
+      )
       val createdConversation = synchronized(conversationCreationLock) {
         ExperimentalFlags.enableConversationConstrainedDecoding =
           enableConversationConstrainedDecoding
         try {
-          loadedEngine.createConversation(
-            ConversationConfig(
-              samplerConfig =
-                if (preferredBackend is Backend.NPU) {
-                  null
-                } else {
-                  SamplerConfig(
-                    topK = topK,
-                    topP = topP.toDouble(),
-                    temperature = temperature.toDouble(),
-                  )
-                },
-              systemInstruction = systemInstruction,
-              tools = tools,
-            )
-          )
+          loadedEngine.createConversation(conversationConfig)
         } finally {
           ExperimentalFlags.enableConversationConstrainedDecoding = false
         }
       }
       conversation = createdConversation
-      model.instance = LlmModelInstance(engine = loadedEngine, conversation = createdConversation)
+      model.instance = LlmModelInstance(
+        engine = loadedEngine,
+        conversation = createdConversation,
+        conversationConfig = conversationConfig,
+        enableConversationConstrainedDecoding = enableConversationConstrainedDecoding,
+      )
     } catch (e: Exception) {
       runCatching { conversation?.close() }
       runCatching { engine?.close() }
@@ -223,8 +228,19 @@ object LlmChatModelHelper : LlmModelHelper {
       // Swap only after replacement is ready; a failed reset keeps the active conversation usable.
       val previous = instance.conversation
       instance.conversation = replacement
-      // A new conversation owns a fresh BenchmarkInfo; the executor stats were reset
-      // for its first decode, so discard the previous conversation's cumulative baseline.
+      instance.conversationConfig = ConversationConfig(
+        samplerConfig =
+          if (accelerator == Accelerator.NPU.label) null else SamplerConfig(
+            topK = topK,
+            topP = topP.toDouble(),
+            temperature = temperature.toDouble(),
+          ),
+        systemInstruction = systemInstruction,
+        tools = tools,
+      )
+      instance.enableConversationConstrainedDecoding = enableConversationConstrainedDecoding
+      instance.activeSessionId = null
+      instance.sessionInitialized = false
       instance.lastCumulativeDecodeTokens.set(0L)
       runCatching { previous.close() }
       Log.d(TAG, "Resetting done")
@@ -239,16 +255,20 @@ object LlmChatModelHelper : LlmModelHelper {
 
     try {
       if (instance != null) {
-        runCatching { instance.conversation.cancelProcess() }
-        try {
-          instance.conversation.close()
-        } catch (e: Exception) {
-          Log.e(TAG, "Failed to close the conversation: ${e.message}")
-        }
-        try {
-          instance.engine.close()
-        } catch (e: Exception) {
-          Log.e(TAG, "Failed to close the engine: ${e.message}")
+        synchronized(instance.sessionLock) {
+          runCatching { instance.conversation.cancelProcess() }
+          try {
+            instance.conversation.close()
+          } catch (e: Exception) {
+            Log.e(TAG, "Failed to close the conversation: ${e.message}")
+          }
+          try {
+            instance.engine.close()
+          } catch (e: Exception) {
+            Log.e(TAG, "Failed to close the engine: ${e.message}")
+          }
+          instance.sessionInitialized = false
+          instance.activeSessionId = null
         }
       }
     } finally {
@@ -265,7 +285,9 @@ object LlmChatModelHelper : LlmModelHelper {
 
   override fun stopResponse(model: Model) {
     val instance = model.instance as? LlmModelInstance ?: return
-    instance.conversation.cancelProcess()
+    synchronized(instance.sessionLock) {
+      instance.conversation.cancelProcess()
+    }
   }
 
   override fun runInference(
@@ -297,7 +319,49 @@ object LlmChatModelHelper : LlmModelHelper {
       cleanupOnce()
     }
 
-    val conversation = instance.conversation
+    val sessionId = extraContext?.get("kv_cache_session_id")?.takeIf { it.isNotBlank() }
+    val historyJson = extraContext?.get("kv_cache_history")
+    var replayingSavedHistory = false
+    val conversation = try {
+      synchronized(instance.sessionLock) {
+        val isNewSession = !instance.sessionInitialized ||
+          instance.activeSessionId != sessionId
+        if (isNewSession) {
+          val restoredConfig = instance.conversationConfig.copy(
+            systemInstruction = SavedConversationContext.systemInstruction(historyJson)
+          )
+          val replacement = synchronized(conversationCreationLock) {
+            ExperimentalFlags.enableConversationConstrainedDecoding =
+              instance.enableConversationConstrainedDecoding
+            try {
+              instance.engine.createConversation(restoredConfig)
+            } finally {
+              ExperimentalFlags.enableConversationConstrainedDecoding = false
+            }
+          }
+          val previous = instance.conversation
+          instance.conversation = replacement
+          instance.conversationConfig = restoredConfig
+          instance.activeSessionId = sessionId
+          instance.sessionInitialized = true
+          instance.lastCumulativeDecodeTokens.set(0L)
+          replayingSavedHistory = !historyJson.isNullOrBlank() &&
+            SavedConversationContext.buildPrompt(historyJson, input) != input
+          runCatching { previous.cancelProcess() }
+          runCatching { previous.close() }
+        }
+        instance.conversation
+      }
+    } catch (error: Exception) {
+      onError("Unable to restore LiteRT conversation: " + (error.message ?: "unknown error"))
+      finishCleanup()
+      return
+    }
+    val effectiveInput = if (replayingSavedHistory) {
+      SavedConversationContext.buildPrompt(historyJson, input)
+    } else {
+      input
+    }
     val maxOutputTokens = model.getIntConfigValue(
       key = ConfigKeys.MAX_TOKENS,
       defaultValue = DEFAULT_MAX_TOKEN,
@@ -332,6 +396,29 @@ object LlmChatModelHelper : LlmModelHelper {
           Log.e(TAG, "LiteRT inference failed", throwable)
           onError("Error: " + throwable.message)
         }
+        // Stop/failure may have advanced KV partially. Replace it so the next turn
+        // rebuilds from the last persisted transcript rather than reusing stale state.
+        synchronized(instance.sessionLock) {
+          val replacement = runCatching {
+            synchronized(conversationCreationLock) {
+              ExperimentalFlags.enableConversationConstrainedDecoding =
+                instance.enableConversationConstrainedDecoding
+              try {
+                instance.engine.createConversation(instance.conversationConfig)
+              } finally {
+                ExperimentalFlags.enableConversationConstrainedDecoding = false
+              }
+            }
+          }.getOrNull()
+          if (replacement != null) {
+            val previous = instance.conversation
+            instance.conversation = replacement
+            instance.sessionInitialized = false
+            instance.activeSessionId = null
+            instance.lastCumulativeDecodeTokens.set(0L)
+            runCatching { previous.close() }
+          }
+        }
       } finally {
         finishCleanup()
       }
@@ -343,6 +430,8 @@ object LlmChatModelHelper : LlmModelHelper {
           passContents,
           object : MessageCallback {
             private var hitOutputLimit = false
+            private var passOutputTokens = 0L
+            private val passStartedAtNanos = System.nanoTime()
 
             override fun onMessage(message: Message) {
               val finishReason = message.finishReason
@@ -351,6 +440,7 @@ object LlmChatModelHelper : LlmModelHelper {
                 if (cumulativeTokens != null) {
                   val previousTokens = instance.lastCumulativeDecodeTokens.getAndSet(cumulativeTokens)
                   val passTokens = generatedTokenDelta(cumulativeTokens, previousTokens)
+                  passOutputTokens = passTokens
                   hitOutputLimit = allowContinuation &&
                     shouldContinueLiteRtAfterLimit(
                       finishReason = finishReason,
@@ -376,6 +466,17 @@ object LlmChatModelHelper : LlmModelHelper {
             }
 
             override fun onDone() {
+              val elapsedSeconds =
+                ((System.nanoTime() - passStartedAtNanos).toDouble() / 1_000_000_000.0)
+                  .coerceAtLeast(0.001)
+              val wallClockTokensPerSecond = passOutputTokens / elapsedSeconds
+              val kvTokenCount = runCatching { conversation.getTokenCount() }.getOrNull()
+              Log.i(
+                TAG,
+                "LiteRT performance: output_tokens=$passOutputTokens " +
+                  "wall_clock_tps=${String.format(java.util.Locale.US, "%.2f", wallClockTokensPerSecond)} " +
+                  "kv_tokens=$kvTokenCount elapsed_s=${String.format(java.util.Locale.US, "%.2f", elapsedSeconds)}",
+              )
               if (allowContinuation && hitOutputLimit && !cleanupCalled.get()) {
                 Log.i(TAG, "LiteRT output cap reached; continuing once for 15 tokens.")
                 sendPass(
@@ -404,7 +505,9 @@ object LlmChatModelHelper : LlmModelHelper {
     }
 
     sendPass(
-      passContents = Contents.of(contents),
+      passContents = Contents.of(contents.map { item ->
+        if (item is Content.Text) Content.Text(effectiveInput) else item
+      }),
       passTokenLimit = maxOutputTokens,
       allowContinuation = true,
     )

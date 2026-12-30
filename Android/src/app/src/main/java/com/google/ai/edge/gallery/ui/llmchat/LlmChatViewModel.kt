@@ -255,24 +255,14 @@ open class LlmChatViewModelBase() : ChatViewModel() {
           if (model.runtimeHelper === LlamaCppModelHelper) {
             cacheHistoryJson = compactedJson
           } else if (JSONArray(compactedJson).toString() != JSONArray(cacheHistoryJson).toString()) {
+            // Keep compacted turns as the source for PTE/LiteRT KV rehydration.
+            cacheHistoryJson = compactedJson
             val compactedMessages = JSONArray(compactedJson)
-            var compactedSystemPrompt = ""
-            val transcript = StringBuilder()
-            for (index in 0 until compactedMessages.length()) {
-              val message = compactedMessages.optJSONObject(index) ?: continue
-              val role = message.optString("role")
-              val content = message.optString("content")
-              if (role == "system") {
-                compactedSystemPrompt = content
-              } else if (content.isNotBlank()) {
-                val speaker = when (role) {
-                  "assistant" -> "Assistant"
-                  "tool" -> "Tool"
-                  else -> "User"
-                }
-                transcript.append(speaker).append(": ").append(content).append("\n\n")
-              }
-            }
+            val compactedSystemPrompt = (0 until compactedMessages.length())
+              .mapNotNull { compactedMessages.optJSONObject(it) }
+              .firstOrNull { it.optString("role") == "system" }
+              ?.optString("content")
+              .orEmpty()
             val systemInstruction = compactedSystemPrompt.ifBlank { _currentSystemPrompt.value }
             model.runtimeHelper.resetConversation(
               model = model,
@@ -281,10 +271,6 @@ open class LlmChatViewModelBase() : ChatViewModel() {
               systemInstruction = if (systemInstruction.isBlank()) null
                 else Contents.of(Content.Text(systemInstruction)),
             )
-            inferenceInput =
-              "Earlier conversation context (compressed):\n" +
-                transcript.toString().trim() +
-                "\n\nCurrent user message:\n" + input
             Log.i(TAG, "CCE compacted ${model.name} history at $threshold tokens")
           }
         } catch (e: Exception) {

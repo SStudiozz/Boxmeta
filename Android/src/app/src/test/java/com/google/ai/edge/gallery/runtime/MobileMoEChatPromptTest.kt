@@ -49,4 +49,21 @@ class MobileMoEChatPromptTest {
     fun rejectsBlankUserMessages() {
         MobileMoEChatPrompt.forUserMessage("  ", isFirstTurn = true)
     }
+
+    @Test
+    fun savedConversationRebuildsSystemAndPriorTurnsBeforeCurrentTurn() {
+        val history = """[
+          {"role":"system","content":"Keep exact facts."},
+          {"role":"user","content":"What is the build tag?"},
+          {"role":"assistant","content":"The build tag is ORCHID-47."}
+        ]"""
+        assertEquals(
+            "<|begin_of_text|><|header_start|>system<|header_end|>\n\nKeep exact facts.<|eot|>" +
+                "<|header_start|>user<|header_end|>\n\nWhat is the build tag?<|eot|>" +
+                "<|header_start|>assistant<|header_end|>\n\nThe build tag is ORCHID-47.<|eot|>" +
+                "<|header_start|>user<|header_end|>\n\nContinue.<|eot|>" +
+                "<|header_start|>assistant<|header_end|>\n\n",
+            MobileMoEChatPrompt.forSavedConversation(history, "Continue."),
+        )
+    }
 }

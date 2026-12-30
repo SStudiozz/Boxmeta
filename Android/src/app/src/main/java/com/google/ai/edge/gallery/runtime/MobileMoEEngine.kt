@@ -26,6 +26,8 @@ internal class MobileMoEEngine(
     @Volatile private var handle: Long =
         bridge.nativeCreate(modelPath, tokenizerDirectory, cpuThreads)
     private var firstTurn = true
+    private var activeSessionId: String? = null
+    private var sessionInitialized = false
     @Volatile private var stopRequested = false
     private var systemPrompt: String = systemInstruction
 
@@ -35,10 +37,24 @@ internal class MobileMoEEngine(
         maxNewTokens: Int,
         temperature: Float,
         onToken: (String) -> Unit,
+        sessionId: String? = null,
+        historyJson: String? = null,
     ): MobileMoEGenerationOutcome {
         val currentHandle = handle
         check(currentHandle != 0L) { "MobileMoE model is closed" }
-        val prompt = MobileMoEChatPrompt.forUserMessage(input, firstTurn, systemPrompt)
+        // A chat must never inherit another chat's live KV. Rebuild after process death
+        // from the encrypted Room transcript, then keep the restored KV resident.
+        val requestedSessionId = sessionId?.takeIf { it.isNotBlank() } ?: activeSessionId
+        val restoreSession = !sessionInitialized || requestedSessionId != activeSessionId
+        if (restoreSession) {
+            if (sessionInitialized) bridge.nativeReset(currentHandle)
+            firstTurn = true
+        }
+        val prompt = if (restoreSession && !historyJson.isNullOrBlank()) {
+            MobileMoEChatPrompt.forSavedConversation(historyJson, input, systemPrompt)
+        } else {
+            MobileMoEChatPrompt.forUserMessage(input, firstTurn, systemPrompt)
+        }
         val status = bridge.nativeGenerate(
             currentHandle,
             prompt,
@@ -47,17 +63,23 @@ internal class MobileMoEEngine(
             MobileMoEBridge.TokenCallback(onToken),
         )
         if (status < 0) {
-            bridge.nativeReset(handle)
+            bridge.nativeReset(currentHandle)
             firstTurn = true
+            sessionInitialized = false
+            activeSessionId = null
             error("MobileMoE generation failed")
         }
         val outcome = mobileMoEOutcomeForStatus(status)
         if (outcome == MobileMoEGenerationOutcome.STOPPED || stopRequested) {
             if (stopRequested) runCatching { bridge.nativeReset(currentHandle) }
             firstTurn = true
+            sessionInitialized = false
+            activeSessionId = null
             return MobileMoEGenerationOutcome.STOPPED
         }
         firstTurn = false
+        sessionInitialized = true
+        activeSessionId = requestedSessionId
         return outcome
     }
 
@@ -73,6 +95,8 @@ internal class MobileMoEEngine(
             if (stopRequested && current != 0L) {
                 bridge.nativeReset(current)
                 firstTurn = true
+                sessionInitialized = false
+                activeSessionId = null
             }
             stopRequested = false
         }
@@ -95,6 +119,8 @@ internal class MobileMoEEngine(
         stopRequested = false
         systemPrompt = newSystemInstruction
         firstTurn = true
+        sessionInitialized = false
+        activeSessionId = null
     }
 
     @Synchronized
