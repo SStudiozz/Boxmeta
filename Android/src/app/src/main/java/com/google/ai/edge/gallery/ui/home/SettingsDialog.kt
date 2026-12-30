@@ -55,6 +55,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -99,6 +100,7 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlin.math.min
+import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -264,22 +266,14 @@ fun SettingsDialog(
               style = MaterialTheme.typography.bodySmall,
               color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-              CceSettings.OPTIONS.forEachIndexed { index, threshold ->
-                SegmentedButton(
-                  selected = threshold == cceTokenThreshold,
-                  onCheckedChange = {
-                    cceTokenThreshold = threshold
-                    CceSettings.setTokenThreshold(context, threshold)
-                  },
-                  shape = SegmentedButtonDefaults.itemShape(
-                    index = index,
-                    count = CceSettings.OPTIONS.size,
-                  ),
-                  label = { Text(if (threshold >= 1024) "${threshold / 1024}K" else "$threshold") },
-                )
-              }
-            }
+            Slider(
+              value = cceTokenThreshold.toFloat(),
+              onValueChange = { cceTokenThreshold = it.roundToInt() },
+              onValueChangeFinished = {
+                CceSettings.setTokenThreshold(context, cceTokenThreshold)
+              },
+              valueRange = 512f..32768f,
+            )
             Text(
               "Selected threshold: $cceTokenThreshold tokens",
               style = MaterialTheme.typography.bodySmall,
