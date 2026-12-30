@@ -11,6 +11,10 @@ set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 
 find_package(executorch CONFIG REQUIRED)
 
+if(COMMAND executorch_target_link_options_shared_lib)
+    executorch_target_link_options_shared_lib(executorch)
+endif()
+
 # Reuse the official ExecuTorch Llama runner and Hugging Face tokenizer adapter.
 add_subdirectory(
     "${EXECUTORCH_ROOT}/examples/models/llama/runner"
