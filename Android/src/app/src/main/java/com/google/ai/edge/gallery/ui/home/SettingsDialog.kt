@@ -84,6 +84,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.fragment.app.FragmentActivity
 import com.google.ai.edge.gallery.BuildConfig
 import com.google.ai.edge.gallery.R
+import com.google.ai.edge.gallery.data.ConfigKeys
 import com.google.ai.edge.gallery.proto.Theme
 import com.google.ai.edge.gallery.security.BiometricEncryptionManager
 import com.google.ai.edge.gallery.security.PassphraseHolder
@@ -130,9 +131,17 @@ fun SettingsDialog(
   val interactionSource = remember { MutableInteractionSource() }
   var showTos by remember { mutableStateOf(false) }
   val context = LocalContext.current
+  val modelManagerUiState by modelManagerViewModel.uiState.collectAsState()
+  val selectedModel = modelManagerUiState.selectedModel
+  val selectedMaxTokens = selectedModel.getIntConfigValue(
+    ConfigKeys.MAX_TOKENS, selectedModel.llmMaxToken
+  ).takeIf { it > 0 } ?: selectedModel.llmMaxToken.takeIf { it > 0 }
   var selectedRenderResolution by remember { mutableStateOf(RenderResolutionSettings.get(context)) }
   var kvCacheEnabled by remember { mutableStateOf(KvCacheManager.isEnabled(context)) }
   var cceTokenThreshold by remember { mutableStateOf(CceSettings.getTokenThreshold(context)) }
+  LaunchedEffect(selectedMaxTokens) {
+    selectedMaxTokens?.let { cceTokenThreshold = CceSettings.getTokenThreshold(context, it) }
+  }
   var kvCacheStats by remember { mutableStateOf(KvCacheManager.Stats(0, 0L)) }
   var kvCacheEntries by remember { mutableStateOf(emptyList<KvCacheManager.Entry>()) }
   var showClearKvCacheDialog by remember { mutableStateOf(false) }
@@ -266,19 +275,30 @@ fun SettingsDialog(
               style = MaterialTheme.typography.bodySmall,
               color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            Slider(
-              value = cceTokenThreshold.toFloat(),
-              onValueChange = { cceTokenThreshold = it.roundToInt() },
-              onValueChangeFinished = {
-                CceSettings.setTokenThreshold(context, cceTokenThreshold)
-              },
-              valueRange = 512f..32768f,
-            )
-            Text(
-              "Selected threshold: $cceTokenThreshold tokens",
-              style = MaterialTheme.typography.bodySmall,
-              color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            if (selectedMaxTokens != null) {
+              val minimumThreshold = minOf(512, selectedMaxTokens)
+              val displayedThreshold =
+                cceTokenThreshold.coerceIn(minimumThreshold, selectedMaxTokens)
+              Slider(
+                value = displayedThreshold.toFloat(),
+                onValueChange = { cceTokenThreshold = it.roundToInt() },
+                onValueChangeFinished = {
+                  CceSettings.setTokenThreshold(context, cceTokenThreshold, selectedMaxTokens)
+                },
+                valueRange = minimumThreshold.toFloat()..selectedMaxTokens.toFloat(),
+              )
+              Text(
+                "Selected threshold: $displayedThreshold / $selectedMaxTokens tokens",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+              )
+            } else {
+              Text(
+                "Select a model with a configured max-token limit to adjust this threshold.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+              )
+            }
           }
 
           // Persistent GGUF KV cache management.
