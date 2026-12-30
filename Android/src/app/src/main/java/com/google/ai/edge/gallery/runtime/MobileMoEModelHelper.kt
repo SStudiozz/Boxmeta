@@ -80,7 +80,10 @@ object MobileMoEModelHelper : LlmModelHelper {
     override fun cleanUp(model: Model, onDone: () -> Unit) {
         CoroutineScope(Dispatchers.IO).launch {
             synchronized(engines) {
-                engines.remove(model.name)?.close()
+                engines.remove(model.name)?.let { previous ->
+                    previous.stop()
+                    previous.close()
+                }
             }
             model.instance = null
             withContext(Dispatchers.Main) { onDone() }
