@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 ANDROID_DIR="$ROOT_DIR/Android/src"
 EXECUTORCH_ROOT="${EXECUTORCH_ROOT:-$ANDROID_DIR/executorch}"
 EXECUTORCH_BUILD="$ROOT_DIR/.build/mobilemoe/executorch-android"
