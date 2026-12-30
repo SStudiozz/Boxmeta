@@ -120,6 +120,7 @@ fun GlobalModelManager(
   var showUnsupportedFileTypeDialog by remember { mutableStateOf(false) }
   var showUnsupportedWebModelDialog by remember { mutableStateOf(false) }
   val selectedLocalModelFileUri = remember { mutableStateOf<Uri?>(null) }
+  val selectedTokenizerFolderUri = remember { mutableStateOf<Uri?>(null) }
   val selectedImportedModelInfo = remember { mutableStateOf<ImportedModel?>(null) }
   val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
   var showImportDialog by remember { mutableStateOf(false) }
@@ -139,6 +140,16 @@ fun GlobalModelManager(
     if (startImport) showImportModelSheet = true
   }
 
+  val tokenizerFolderPickerLauncher =
+    rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+      if (uri != null) {
+        selectedTokenizerFolderUri.value = uri
+        showImportDialog = true
+      } else {
+        selectedLocalModelFileUri.value = null
+      }
+    }
+
   val filePickerLauncher: ActivityResultLauncher<Intent> =
     rememberLauncherForActivityResult(
       contract = ActivityResultContracts.StartActivityForResult()
@@ -147,8 +158,13 @@ fun GlobalModelManager(
         result.data?.data?.let { uri ->
           val fileName = getFileName(context = context, uri = uri)
           Log.d(TAG, "Selected file: $fileName")
-          // Show warning for model file types other than .task, .litertlm, and .gguf.
-          if (fileName != null && !fileName.endsWith(".task") && !fileName.endsWith(".litertlm") && !fileName.endsWith(".gguf", ignoreCase = true)) {
+          // MobileMoE is a bundle: model.pte plus its Hugging Face tokenizer files.
+          if (fileName != null && fileName.endsWith(".pte", ignoreCase = true)) {
+            selectedLocalModelFileUri.value = uri
+            tokenizerFolderPickerLauncher.launch(null)
+          }
+          // Show warning for model file types not supported by this importer.
+          else if (fileName != null && !fileName.endsWith(".task") && !fileName.endsWith(".litertlm") && !fileName.endsWith(".gguf", ignoreCase = true)) {
             showUnsupportedFileTypeDialog = true
           }
           // Show warning for web-only model (by checking if the file name has "-web" in it).
@@ -156,6 +172,7 @@ fun GlobalModelManager(
             showUnsupportedWebModelDialog = true
           } else {
             selectedLocalModelFileUri.value = uri
+            selectedTokenizerFolderUri.value = null
             showImportDialog = true
           }
         } ?: run { Log.d(TAG, "No file selected or URI is null.") }
@@ -431,8 +448,24 @@ fun GlobalModelManager(
     selectedLocalModelFileUri.value?.let { uri ->
       ModelImportDialog(
         uri = uri,
+        defaultValues =
+          if (getFileName(context = context, uri = uri)?.endsWith(".pte", ignoreCase = true) == true) {
+            mapOf(
+              com.google.ai.edge.gallery.data.ConfigKeys.COMPATIBLE_ACCELERATORS to com.google.ai.edge.gallery.data.Accelerator.CPU.label,
+              com.google.ai.edge.gallery.data.ConfigKeys.SUPPORT_IMAGE to false,
+              com.google.ai.edge.gallery.data.ConfigKeys.SUPPORT_AUDIO to false,
+            )
+          } else {
+            emptyMap()
+          },
         onDismiss = { showImportDialog = false },
-        onDone = { info ->
+        onDone = { rawInfo ->
+          val info =
+            if (rawInfo.fileName.endsWith(".pte", ignoreCase = true)) {
+              rawInfo.toBuilder().setFileName("MobileMoE-${rawInfo.fileSize}.pte").build()
+            } else {
+              rawInfo
+            }
           selectedImportedModelInfo.value = info
           showImportDialog = false
           showImportingDialog = true
@@ -448,6 +481,7 @@ fun GlobalModelManager(
         ModelImportingDialog(
           uri = uri,
           info = info,
+          tokenizerFolderUri = selectedTokenizerFolderUri.value,
           onDismiss = { showImportingDialog = false },
           onDone = {
             viewModel.addImportedLlmModel(info = it)
