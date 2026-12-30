@@ -43,7 +43,7 @@ object LlamaCppModelHelper : LlmModelHelper {
         )
         val maxBatchSize = model.getIntConfigValue(
             key = ConfigKeys.MAX_BATCH_SIZE, defaultValue = 512
-        ).coerceIn(32, 2048)
+        ).coerceIn(32, 4096)
 
         val modelPath = model.getPath(context = context)
         Log.d(TAG, "Initializing llama.cpp engine for: $modelPath")
