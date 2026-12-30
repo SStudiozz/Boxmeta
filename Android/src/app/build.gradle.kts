@@ -15,6 +15,7 @@
  */
 
 plugins {
+  id("com.chaquo.python")
   alias(libs.plugins.android.application)
   // Note: set apply to true to enable google-services (requires google-services.json).
   alias(libs.plugins.google.services) apply false
@@ -69,6 +70,15 @@ kotlin {
   compilerOptions {
     jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_11)
     freeCompilerArgs.add("-Xcontext-receivers")
+  }
+}
+
+chaquopy {
+  defaultConfig {
+    version = "3.12"
+    pip {
+      install("context-compression-engine==1.0.0")
+    }
   }
 }
 

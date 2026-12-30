@@ -17,6 +17,7 @@
 package com.box.gallery
 
 import android.app.Application
+import android.content.Context
 import com.google.ai.edge.gallery.data.DataStoreRepository
 import com.google.ai.edge.gallery.security.OfflineMode
 import com.google.ai.edge.gallery.security.SecurityAuditLog
@@ -28,10 +29,16 @@ import javax.inject.Inject
 @HiltAndroidApp
 class GalleryApplication : Application() {
 
+  companion object {
+    lateinit var appContext: Context
+      private set
+  }
+
   @Inject lateinit var dataStoreRepository: DataStoreRepository
 
   override fun onCreate() {
     super.onCreate()
+    appContext = applicationContext
 
     // Load saved theme.
     ThemeSettings.themeOverride.value = dataStoreRepository.readTheme()

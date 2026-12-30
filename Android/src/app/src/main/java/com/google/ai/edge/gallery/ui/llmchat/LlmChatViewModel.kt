@@ -28,6 +28,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import com.google.ai.edge.gallery.runtime.runtimeHelper
+import com.google.ai.edge.gallery.runtime.LlamaCppModelHelper
+import com.box.gallery.GalleryApplication
 import com.google.ai.edge.gallery.security.SecurityUtils
 import com.google.ai.edge.gallery.ui.common.chat.ChatMessageAudioClip
 import com.google.ai.edge.gallery.ui.common.chat.ChatMessageError
@@ -221,7 +223,7 @@ open class LlmChatViewModelBase() : ChatViewModel() {
       val priorHistory = if (
         historyTexts.lastOrNull()?.let { it.side == ChatSide.USER && it.content == input } == true
       ) historyTexts.dropLast(1) else historyTexts
-      val cacheHistoryJson = JSONArray().apply {
+      var cacheHistoryJson = JSONArray().apply {
         val systemPrompt = _currentSystemPrompt.value
         if (systemPrompt.isNotBlank()) {
           put(JSONObject().put("role", "system").put("content", systemPrompt))
@@ -234,6 +236,15 @@ open class LlmChatViewModelBase() : ChatViewModel() {
           )
         }
       }.toString()
+
+      // CCE compacts GGUF prompt history when its token budget is exceeded.
+      if (model.runtimeHelper === LlamaCppModelHelper && priorHistory.isNotEmpty()) {
+        try {
+          cacheHistoryJson = CceCompactor.compact(GalleryApplication.appContext, cacheHistoryJson, input)
+        } catch (e: Exception) {
+          Log.w(TAG, "CCE compaction failed; retaining original history", e)
+        }
+      }
 
       // Loading.
       addMessage(model = model, message = ChatMessageLoading(accelerator = accelerator))
