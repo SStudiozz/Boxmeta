@@ -1,0 +1,120 @@
+package com.google.ai.edge.gallery.runtime
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.util.Log
+import com.google.ai.edge.gallery.data.ConfigKeys
+import com.google.ai.edge.gallery.data.DEFAULT_MAX_TOKEN
+import com.google.ai.edge.gallery.data.DEFAULT_TEMPERATURE
+import com.google.ai.edge.gallery.data.Model
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+private const val TAG = "BoxMobileMoEModelHelper"
+
+/** ExecuTorch 1.6.0 runtime for MobileMoE's PTE + Hugging Face tokenizer bundle. */
+object MobileMoEModelHelper : LlmModelHelper {
+    private val engines = mutableMapOf<String, MobileMoEEngine>()
+
+    override fun initialize(
+        context: Context,
+        model: Model,
+        supportImage: Boolean,
+        supportAudio: Boolean,
+        onDone: (String) -> Unit,
+        systemInstruction: com.google.ai.edge.litertlm.Contents?,
+        tools: List<com.google.ai.edge.litertlm.ToolProvider>,
+        enableConversationConstrainedDecoding: Boolean,
+        coroutineScope: CoroutineScope?,
+    ) {
+        try {
+            require(!supportImage && !supportAudio) {
+                "MobileMoE currently supports text-only input"
+            }
+            val modelPath = model.getPath(context)
+            val tokenizerDirectory = MobileMoEEngine.validateFiles(modelPath)
+            val threads = Runtime.getRuntime().availableProcessors().coerceIn(1, 4)
+            val engine = MobileMoEEngine(modelPath, tokenizerDirectory, threads)
+            synchronized(engines) {
+                engines.remove(model.name)?.close()
+                engines[model.name] = engine
+            }
+            model.instance = engine
+            onDone("")
+        } catch (error: Throwable) {
+            Log.e(TAG, "MobileMoE initialization failed", error)
+            onDone(error.message ?: "MobileMoE initialization failed")
+        }
+    }
+
+    override fun resetConversation(
+        model: Model,
+        supportImage: Boolean,
+        supportAudio: Boolean,
+        systemInstruction: com.google.ai.edge.litertlm.Contents?,
+        tools: List<com.google.ai.edge.litertlm.ToolProvider>,
+        enableConversationConstrainedDecoding: Boolean,
+    ) {
+        (model.instance as? MobileMoEEngine)?.reset()
+    }
+
+    override fun cleanUp(model: Model, onDone: () -> Unit) {
+        synchronized(engines) {
+            engines.remove(model.name)?.close()
+        }
+        model.instance = null
+        onDone()
+    }
+
+    override fun stopResponse(model: Model) {
+        (model.instance as? MobileMoEEngine)?.stop()
+    }
+
+    override fun runInference(
+        model: Model,
+        input: String,
+        resultListener: ResultListener,
+        cleanUpListener: CleanUpListener,
+        onError: (message: String) -> Unit,
+        images: List<Bitmap>,
+        audioClips: List<ByteArray>,
+        coroutineScope: CoroutineScope?,
+        extraContext: Map<String, String>?,
+    ) {
+        val engine = model.instance as? MobileMoEEngine
+        if (engine == null) {
+            onError("MobileMoE runtime is not initialized")
+            return
+        }
+        if (images.isNotEmpty() || audioClips.isNotEmpty()) {
+            onError("MobileMoE currently supports text-only input")
+            return
+        }
+
+        val scope = coroutineScope ?: CoroutineScope(Dispatchers.IO)
+        scope.launch {
+            try {
+                val maxTokens = model.getIntConfigValue(
+                    ConfigKeys.MAX_TOKENS, DEFAULT_MAX_TOKEN
+                ).coerceIn(1, 4096)
+                val temperature = model.getFloatConfigValue(
+                    ConfigKeys.TEMPERATURE, DEFAULT_TEMPERATURE
+                ).coerceIn(0f, 2f)
+
+                withContext(Dispatchers.IO) {
+                    engine.generate(input, maxTokens, temperature) { piece ->
+                        resultListener(piece, false, null)
+                    }
+                }
+                resultListener("", true, null)
+                cleanUpListener()
+            } catch (error: Throwable) {
+                Log.e(TAG, "MobileMoE inference failed", error)
+                onError(error.message ?: "MobileMoE inference failed")
+                cleanUpListener()
+            }
+        }
+    }
+}
