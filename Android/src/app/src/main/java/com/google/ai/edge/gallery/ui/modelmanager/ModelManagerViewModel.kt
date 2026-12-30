@@ -1302,15 +1302,6 @@ constructor(
           valueType = ValueType.INT,
         )
       )
-      configs.add(
-        NumberSliderConfig(
-          key = ConfigKeys.CONTEXT_SIZE,
-          sliderMin = 256f,
-          sliderMax = 8192f,
-          defaultValue = 2048f,
-          valueType = ValueType.INT,
-        )
-      )
     }
     if (
       info.fileName.endsWith(".gguf", ignoreCase = true) ||

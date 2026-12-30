@@ -46,15 +46,7 @@ class SmolLM {
         withContext(Dispatchers.IO) {
             val ggufReader = GGUFReader()
             ggufReader.load(modelPath)
-            val modelContextSize = (ggufReader.getContextSize() ?: DefaultParams.CONTEXT_SIZE)
-                .coerceAtLeast(1L)
-            val requestedContextSize = params.contextSize
-                ?: minOf(modelContextSize, DefaultParams.CONTEXT_SIZE)
-            // Avoid allocating a needlessly large context when GGUF metadata
-            // advertises a much higher limit than the current mobile workload.
-            val effectiveContextSize = requestedContextSize.coerceIn(
-                minOf(32L, modelContextSize), modelContextSize
-            )
+            val modelContextSize = ggufReader.getContextSize() ?: DefaultParams.CONTEXT_SIZE
             val modelChatTemplate = ggufReader.getChatTemplate() ?: DefaultParams.CHAT_TEMPLATE
             cacheNamespace = params.persistentCacheNamespace
             nativePtr = loadModel(
@@ -65,7 +57,7 @@ class SmolLM {
                 params.topK,
                 params.repeatPenalty,
                 params.storeChats,
-                effectiveContextSize,
+                params.contextSize ?: modelContextSize,
                 params.maxBatchSize,
                 params.chatTemplate ?: modelChatTemplate,
                 params.numThreads,

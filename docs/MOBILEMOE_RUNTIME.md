@@ -66,10 +66,3 @@ sliding-window/cache metadata, together with a versioned layout identity. The An
 runtime can then serialize the exported state atomically and validate it before restore.
 Until such an export is supplied, the app deliberately avoids fake persistence by
 replaying the transcript and calling it a KV restore.
-
-## GGUF memory controls
-
-Imported GGUF models expose a configurable context size (256–8192 tokens, default
-2048). Requested context is capped to the context length declared by the GGUF. The
-prompt batch default is 256 (still user-adjustable up to 4096); this lowers default
-temporary prefill memory while retaining a larger user-selectable ceiling.

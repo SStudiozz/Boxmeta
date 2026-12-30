@@ -69,9 +69,6 @@ object LlamaCppModelHelper : LlmModelHelper {
         val maxBatchSize = model.getIntConfigValue(
             key = ConfigKeys.MAX_BATCH_SIZE, defaultValue = 256
         ).coerceIn(32, 4096)
-        val contextSize = model.getIntConfigValue(
-            key = ConfigKeys.CONTEXT_SIZE, defaultValue = 2048
-        ).coerceIn(256, 8192).toLong()
         val availableThreads = Runtime.getRuntime().availableProcessors().coerceIn(1, 8)
         val numThreads = model.getIntConfigValue(
             key = ConfigKeys.CPU_THREADS,
@@ -95,7 +92,6 @@ object LlamaCppModelHelper : LlmModelHelper {
             topP = topP,
             topK = topK,
             maxBatchSize = maxBatchSize,
-            contextSize = contextSize,
             numThreads = numThreads,
             numThreadsBatch = numThreadsBatch,
             cacheDirectory = if (cacheEnabled) persistentCacheDirectory.absolutePath else null,
