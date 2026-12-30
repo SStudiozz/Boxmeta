@@ -30,26 +30,34 @@ object MobileMoEModelHelper : LlmModelHelper {
         enableConversationConstrainedDecoding: Boolean,
         coroutineScope: CoroutineScope?,
     ) {
-        try {
-            require(Build.SUPPORTED_ABIS.contains("arm64-v8a")) {
-                "MobileMoE PTE models currently require an ARM64 Android device"
+        val scope = coroutineScope ?: CoroutineScope(Dispatchers.IO)
+        scope.launch {
+            try {
+                require(Build.SUPPORTED_ABIS.contains("arm64-v8a")) {
+                    "MobileMoE PTE models currently require an ARM64 Android device"
+                }
+                require(!supportImage && !supportAudio) {
+                    "MobileMoE currently supports text-only input"
+                }
+                require(tools.isEmpty()) {
+                    "MobileMoE does not support tool calling; use AI Chat or Prompt Lab"
+                }
+                val engine = withContext(Dispatchers.IO) {
+                    val modelPath = model.getPath(context)
+                    val tokenizerDirectory = MobileMoEEngine.validateFiles(modelPath)
+                    val threads = Runtime.getRuntime().availableProcessors().coerceIn(1, 4)
+                    MobileMoEEngine(modelPath, tokenizerDirectory, threads)
+                }
+                synchronized(engines) {
+                    engines.remove(model.name)?.close()
+                    engines[model.name] = engine
+                }
+                model.instance = engine
+                onDone("")
+            } catch (error: Throwable) {
+                Log.e(TAG, "MobileMoE initialization failed", error)
+                onDone(error.message ?: "MobileMoE initialization failed")
             }
-            require(!supportImage && !supportAudio) {
-                "MobileMoE currently supports text-only input"
-            }
-            val modelPath = model.getPath(context)
-            val tokenizerDirectory = MobileMoEEngine.validateFiles(modelPath)
-            val threads = Runtime.getRuntime().availableProcessors().coerceIn(1, 4)
-            val engine = MobileMoEEngine(modelPath, tokenizerDirectory, threads)
-            synchronized(engines) {
-                engines.remove(model.name)?.close()
-                engines[model.name] = engine
-            }
-            model.instance = engine
-            onDone("")
-        } catch (error: Throwable) {
-            Log.e(TAG, "MobileMoE initialization failed", error)
-            onDone(error.message ?: "MobileMoE initialization failed")
         }
     }
 
@@ -65,11 +73,13 @@ object MobileMoEModelHelper : LlmModelHelper {
     }
 
     override fun cleanUp(model: Model, onDone: () -> Unit) {
-        synchronized(engines) {
-            engines.remove(model.name)?.close()
+        CoroutineScope(Dispatchers.IO).launch {
+            synchronized(engines) {
+                engines.remove(model.name)?.close()
+            }
+            model.instance = null
+            withContext(Dispatchers.Main) { onDone() }
         }
-        model.instance = null
-        onDone()
     }
 
     override fun stopResponse(model: Model) {
