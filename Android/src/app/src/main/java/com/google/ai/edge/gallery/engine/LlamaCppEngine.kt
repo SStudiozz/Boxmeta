@@ -197,7 +197,8 @@ class LlamaCppEngine {
                     previousGeneration?.cancelAndJoin()
                     isGenerating = true
                     val fullResponse = StringBuilder()
-                    var lastDisplayed = ""
+                    val outputFilter = StreamingOutputFilter()
+                    var consumedRawChars = 0
                     var lastFlushNanos = System.nanoTime()
 
                     val stopSequences = listOf(
@@ -220,11 +221,11 @@ class LlamaCppEngine {
                     var prefillTokensPerSecond = 0f
 
                     suspend fun flushPending(final: Boolean) {
-                        val displayResponse = cleanModelOutput(fullResponse.toString(), isFinal = final)
-                        val delta = if (displayResponse.length > lastDisplayed.length) {
-                            displayResponse.substring(lastDisplayed.length)
+                        val chunk = if (consumedRawChars < fullResponse.length) {
+                            fullResponse.substring(consumedRawChars)
                         } else ""
-                        lastDisplayed = displayResponse
+                        consumedRawChars = fullResponse.length
+                        val delta = outputFilter.append(chunk, final)
                         if (delta.isNotEmpty()) {
                             withContext(Dispatchers.Main) { onToken(delta) }
                         }
@@ -247,7 +248,7 @@ class LlamaCppEngine {
                                     return@collect
                                 }
                                 val now = System.nanoTime()
-                                val unflushedChars = fullResponse.length - lastDisplayed.length
+                                val unflushedChars = fullResponse.length - consumedRawChars
                                 if (now - lastFlushNanos >= 33_000_000L || unflushedChars >= 64) {
                                     flushPending(final = false)
                                 }
@@ -316,6 +317,124 @@ class LlamaCppEngine {
                     withContext(Dispatchers.Main) { onError(e) }
                 }
             }
+        }
+    }
+
+
+    /**
+     * Incremental streaming filter. It only retains a possible partial control token
+     * or the closing marker of a hidden thought block, instead of re-cleaning and
+     * copying the complete response every 33 ms.
+     */
+    private class StreamingOutputFilter {
+        private val pending = StringBuilder()
+        private var insideThought = false
+
+        private val removableTokens = listOf(
+            "<|im_end|>", "<|endoftext|>", "<|eot_id|>", "<|eot|>", "<|eos|>",
+            "</s>", "<|turn_end|>", "<end_of_turn>",
+        )
+        private val prefixTokens = removableTokens + listOf(
+            "<think>", "</think>", "<start_of_turn>", "<|im_start|>", "<turn|>",
+            "System instruction:",
+        )
+
+        fun append(chunk: String, isFinal: Boolean): String {
+            pending.append(chunk)
+            val visible = StringBuilder()
+
+            while (pending.isNotEmpty()) {
+                if (insideThought) {
+                    val closeAt = pending.indexOf("</think>")
+                    if (closeAt >= 0) {
+                        pending.delete(0, closeAt + "</think>".length)
+                        insideThought = false
+                        continue
+                    }
+                    if (isFinal) {
+                        pending.clear()
+                    } else {
+                        retainPossibleSuffix("</think>")
+                    }
+                    break
+                }
+
+                if (pending.startsWith("<think>")) {
+                    pending.delete(0, "<think>".length)
+                    insideThought = true
+                    continue
+                }
+
+                if (pending.startsWith("<|im_start|>")) {
+                    val tagLength = "<|im_start|>".length
+                    val newline = pending.indexOf("\n")
+                    if (newline < 0 && !isFinal) break
+                    if (newline >= 0) {
+                        val role = pending.substring(tagLength, newline).trim()
+                        if (role in setOf("system", "user", "assistant", "tool")) {
+                            pending.delete(0, newline + 1)
+                        } else {
+                            pending.delete(0, tagLength)
+                        }
+                    } else {
+                        pending.delete(0, tagLength)
+                    }
+                    continue
+                }
+
+                if (pending.startsWith("<start_of_turn>")) {
+                    val newline = pending.indexOf("\n")
+                    if (newline < 0 && !isFinal) break
+                    if (newline >= 0) pending.delete(0, newline + 1)
+                    else pending.delete(0, "<start_of_turn>".length)
+                    continue
+                }
+
+                if (pending.startsWith("<turn|")) {
+                    val end = pending.indexOf("|>")
+                    if (end < 0 && !isFinal) break
+                    if (end >= 0) pending.delete(0, end + 2)
+                    else pending.clear()
+                    continue
+                }
+
+                val exactToken = removableTokens.firstOrNull { pending.startsWith(it) }
+                if (exactToken != null) {
+                    pending.delete(0, exactToken.length)
+                    continue
+                }
+
+                if (pending.startsWith("System instruction:")) {
+                    pending.delete(0, "System instruction:".length)
+                    continue
+                }
+
+                val head = pending.toString()
+                val partialPrefix = !isFinal && prefixTokens.any { it.startsWith(head) }
+                if (partialPrefix) break
+                if (pending[0] == '<' && pending.indexOf(">") < 0) {
+                    if (isFinal) pending.clear()
+                    break
+                }
+
+                visible.append(pending[0])
+                pending.deleteCharAt(0)
+            }
+
+            if (isFinal && !insideThought && pending.isNotEmpty()) {
+                if (pending[0] != '<' || pending.indexOf(">") >= 0) visible.append(pending)
+                pending.clear()
+            }
+            return visible.toString()
+        }
+
+        private fun retainPossibleSuffix(token: String) {
+            var keep = minOf(pending.length, token.length - 1)
+            while (keep > 0) {
+                if (pending.substring(pending.length - keep) == token.substring(0, keep)) break
+                keep--
+            }
+            if (pending.length > keep) pending.delete(0, pending.length - keep)
         }
     }
 

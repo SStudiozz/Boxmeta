@@ -53,6 +53,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -76,6 +77,7 @@ import com.google.ai.edge.gallery.R
 import com.google.ai.edge.gallery.common.AskInfoAgentAction
 import com.google.ai.edge.gallery.common.CallJsAgentAction
 import com.google.ai.edge.gallery.common.SkillProgressAgentAction
+import com.google.ai.edge.gallery.common.RunLinuxCommandAgentAction
 import com.google.ai.edge.gallery.data.BuiltInTaskId
 import com.google.ai.edge.gallery.data.Model
 import com.google.ai.edge.gallery.data.Task
@@ -102,6 +104,7 @@ import java.lang.Exception
 import kotlin.coroutines.resume
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.suspendCancellableCoroutine
 import org.json.JSONObject
 
@@ -135,6 +138,12 @@ fun AgentChatScreen(
   var sendMessageTrigger by remember { mutableStateOf<SendMessageTrigger?>(null) }
   var showAlertForDisabledSkill by remember { mutableStateOf(false) }
   var disabledSkillName by remember { mutableStateOf("") }
+  var showLinuxTerminal by remember { mutableStateOf(false) }
+  var pendingLinuxCommand by remember { mutableStateOf<RunLinuxCommandAgentAction?>(null) }
+  var linuxOutput by remember { mutableStateOf("") }
+  var linuxStatus by remember { mutableStateOf("Alpine Linux is not installed yet.") }
+  var linuxBusy by remember { mutableStateOf(false) }
+  val agentUiScope = rememberCoroutineScope()
 
   LlmChatScreen(
     modelManagerViewModel = modelManagerViewModel,
@@ -284,6 +293,9 @@ fun AgentChatScreen(
               askInfoInputValue = "" // Reset input
               showAskInfoDialog = true
             }
+            is RunLinuxCommandAgentAction -> {
+              pendingLinuxCommand = action
+            }
           }
         }
       }
@@ -403,6 +415,16 @@ fun AgentChatScreen(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
       ) {
+        FilledTonalButton(onClick = {
+          linuxStatus = if (LinuxSandboxManager.isInstalled(context)) {
+            "Alpine Linux 3.25.1 is installed. /workspace is persistent."
+          } else {
+            "Alpine Linux is not installed yet."
+          }
+          showLinuxTerminal = true
+        }) {
+          Text("Linux")
+        }
         for (promptChip in TRYOUT_CHIPS) {
           FilledTonalButton(
             enabled =
@@ -439,6 +461,91 @@ fun AgentChatScreen(
     },
     sendMessageTrigger = sendMessageTrigger,
   )
+
+  if (showLinuxTerminal) {
+    LinuxTerminalDialog(
+      installed = LinuxSandboxManager.isInstalled(context),
+      busy = linuxBusy,
+      status = linuxStatus,
+      output = linuxOutput,
+      onInstall = {
+        if (!linuxBusy) {
+          linuxBusy = true
+          linuxStatus = "Downloading and verifying the Alpine ARM64 root filesystem…"
+          agentUiScope.launch {
+            try {
+              linuxStatus = LinuxSandboxManager.install(context)
+            } catch (error: Exception) {
+              linuxStatus = "Install failed: " + (error.message ?: "unknown error")
+            } finally {
+              linuxBusy = false
+            }
+          }
+        }
+      },
+      onRunCommand = { command ->
+        pendingLinuxCommand = RunLinuxCommandAgentAction(
+          command = command,
+          fromTerminal = true,
+        )
+      },
+      onDismiss = { showLinuxTerminal = false },
+    )
+  }
+
+  pendingLinuxCommand?.let { action ->
+    AlertDialog(
+      onDismissRequest = {
+        action.requestActive.set(false)
+        action.result.complete("Command denied by the user.")
+        pendingLinuxCommand = null
+      },
+      title = { Text("Approve Linux command?") },
+      text = {
+        Column {
+          Text("The Agent requested this exact command. Review it before allowing execution.")
+          Text(action.command, modifier = Modifier.padding(top = 10.dp))
+          Text(
+            "Runs in Boxmeta's Alpine userspace, not as a separate VM. No Android storage is mounted.",
+            modifier = Modifier.padding(top = 10.dp),
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+        }
+      },
+      confirmButton = {
+        Button(
+          enabled = !linuxBusy,
+          onClick = {
+            pendingLinuxCommand = null
+            if (!action.requestActive.compareAndSet(true, false)) {
+              linuxStatus = "This command approval has expired. Ask the Agent to submit it again."
+            } else {
+              linuxBusy = true
+              agentUiScope.launch {
+                val output = try {
+                  withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    LinuxSandboxManager.runCommand(context, action.command)
+                  }
+                } catch (error: Exception) {
+                  "Linux command failed: " + (error.message ?: "unknown error")
+                }
+                linuxOutput = output
+                action.result.complete(output)
+                linuxBusy = false
+              }
+            }
+          },
+        ) { Text("Approve and run") }
+      },
+      dismissButton = {
+        Button(onClick = {
+          action.requestActive.set(false)
+          action.result.complete("Command denied by the user.")
+          pendingLinuxCommand = null
+        }) { Text("Deny") }
+      },
+    )
+  }
 
   if (showAskInfoDialog && currentAskInfoAction != null) {
     val action = currentAskInfoAction!!

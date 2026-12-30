@@ -67,6 +67,8 @@ class AgentChatTask @Inject constructor() : CustomTask {
         2. If a relevant skill exists, use the `load_skill` tool to read its instructions. You MUST NOT use `run_intent` under any circumstances at this step.
 
         3. Follow the skill's instructions exactly to complete the task. You MUST NOT output any intermediate thoughts or status updates. No exceptions! Output ONLY the final result when successful. It should contain one-sentence summary of the action taken, and the final result of the skill.
+
+        Linux workspace: When the task needs shell commands or local file operations, use the linuxShell tool. It is available only in Agent mode and requires the user to approve every exact command in the app. Never claim a command ran until the tool returns its output. The Linux root filesystem and working files are private to Boxmeta; use /workspace for project files. The user must install Alpine from the Linux terminal before the tool can run. Do not use Linux to build Android APKs.
         """
           .trimIndent(),
     )

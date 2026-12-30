@@ -330,12 +330,13 @@ object LlmChatModelHelper : LlmModelHelper {
         val isNewSession = !instance.sessionInitialized ||
           instance.activeSessionId != sessionId
         if (isNewSession) {
+          val restoredHistory = SavedConversationContext.restore(
+            historyJson,
+            sessionSystemPrompt,
+          )
           val restoredConfig = instance.conversationConfig.copy(
-            systemInstruction = SavedConversationContext.systemInstruction(
-              historyJson,
-              sessionSystemPrompt,
-            ),
-            initialMessages = SavedConversationContext.initialMessages(historyJson),
+            systemInstruction = restoredHistory.systemInstruction,
+            initialMessages = restoredHistory.initialMessages,
             prefillPrefaceOnInit = !historyJson.isNullOrBlank(),
           )
           val replacement = synchronized(conversationCreationLock) {

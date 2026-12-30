@@ -13,19 +13,27 @@ object CceCompactor {
 
   fun compact(context: Context, messagesJson: String, latestQuery: String, tokenThreshold: Int): String =
     synchronized(lock) {
-      if (!Python.isStarted()) Python.start(AndroidPlatform(context.applicationContext))
-      // The interpreter and CCE's SQLite/index state are process-wide. Keep interpreter
-      // initialization, engine calls and JSON validation inside the same critical section.
-      val module = Python.getInstance().getModule("box_cce")
-      val result = module.callAttr(
-        "compact_json",
-        messagesJson,
-        latestQuery,
-        context.cacheDir.absolutePath,
-        tokenThreshold.coerceAtLeast(512),
-      ).toString()
-      JSONArray(result)
-      Log.i(TAG, "CCE compacted conversation history at threshold=$tokenThreshold tokens")
-      result
+      try {
+        if (!Python.isStarted()) Python.start(AndroidPlatform(context.applicationContext))
+        // The interpreter and CCE's SQLite/index state are process-wide. Keep
+        // initialization, engine calls and JSON validation inside one critical section.
+        val module = Python.getInstance().getModule("box_cce")
+        val result = module.callAttr(
+          "compact_json",
+          messagesJson,
+          latestQuery,
+          context.cacheDir.absolutePath,
+          tokenThreshold.coerceAtLeast(512),
+        ).toString()
+        JSONArray(result)
+        Log.i(TAG, "CCE compacted conversation history at threshold=$tokenThreshold tokens")
+        result
+      } catch (cancelled: CancellationException) {
+        throw cancelled
+      } catch (error: Exception) {
+        // Compaction is an optimization, never a prerequisite for answering.
+        Log.w(TAG, "CCE failed; preserving the original conversation history", error)
+        messagesJson
+      }
     }
 }

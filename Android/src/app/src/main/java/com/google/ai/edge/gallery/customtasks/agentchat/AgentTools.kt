@@ -25,15 +25,18 @@ import com.google.ai.edge.gallery.common.CallJsSkillResultImage
 import com.google.ai.edge.gallery.common.CallJsSkillResultWebview
 import com.google.ai.edge.gallery.common.LOCAL_URL_BASE
 import com.google.ai.edge.gallery.common.SkillProgressAgentAction
+import com.google.ai.edge.gallery.common.RunLinuxCommandAgentAction
 import com.google.ai.edge.litertlm.Tool
 import com.google.ai.edge.litertlm.ToolParam
 import com.google.ai.edge.litertlm.ToolSet
 import com.squareup.moshi.JsonAdapter
 import com.squareup.moshi.Moshi
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.ReceiveChannel
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 
 private const val TAG = "AGAgentTools"
 
@@ -251,6 +254,53 @@ class AgentTools() : ToolSet {
           "parameters" to parameters,
           "result" to "failed",
         )
+      }
+    }
+  }
+
+  /**
+   * Executes a single approved Linux command inside the Agent-only Alpine userspace.
+   * The Compose screen displays the full command and requires a tap before execution.
+   */
+  @Tool(
+    description = "Runs one Linux shell command in Boxmeta's private Alpine workspace. " +
+      "Every command requires the user's explicit approval in the app. " +
+      "The workspace must first be installed from the Agent Linux terminal. " +
+      "Commands operate inside /workspace and do not receive Android storage mounts."
+  )
+  fun linuxShell(
+    @ToolParam(description = "The exact shell command to run, up to 4096 characters.") command: String,
+  ): Map<String, String> {
+    val requested = command.trim()
+    if (requested.isEmpty() || requested.length > 4096 || requested.contains('\u0000')) {
+      return mapOf("status" to "error", "error" to "Command must be 1-4096 characters and contain no NUL.")
+    }
+    if (!::context.isInitialized || !LinuxSandboxManager.isInstalled(context)) {
+      return mapOf(
+        "status" to "not_installed",
+        "error" to "Open the Linux workspace in Agent mode and install Alpine before using linuxShell."
+      )
+    }
+    return runBlocking(Dispatchers.Default) {
+      val action = RunLinuxCommandAgentAction(command = requested)
+      try {
+        _actionChannel.send(action)
+        val output = withTimeout(150_000L) { action.result.await() }
+        if (output == "Command denied by the user.") {
+          mapOf("status" to "denied", "command" to requested)
+        } else {
+          mapOf("status" to "completed", "command" to requested, "output" to output)
+        }
+      } catch (timeout: kotlinx.coroutines.TimeoutCancellationException) {
+        action.requestActive.set(false)
+        action.result.complete("Command approval or execution timed out.")
+        mapOf("status" to "timeout", "command" to requested)
+      } catch (cancelled: CancellationException) {
+        action.requestActive.set(false)
+        throw cancelled
+      } catch (error: Exception) {
+        action.result.complete("Command failed: ${error.message ?: "unknown error"}")
+        mapOf("status" to "error", "error" to (error.message ?: "Linux command failed."))
       }
     }
   }

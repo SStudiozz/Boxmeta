@@ -20,6 +20,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import com.squareup.moshi.JsonClass
 import kotlinx.coroutines.CompletableDeferred
+import java.util.concurrent.atomic.AtomicBoolean
 
 interface LatencyProvider {
   val latencyMs: Float
@@ -54,10 +55,18 @@ class SkillProgressAgentAction(
   val customData: Any? = null,
 ) : AgentAction(name = AgentActionName.SKILL_PROGRESS)
 
+class RunLinuxCommandAgentAction(
+  val command: String,
+  val fromTerminal: Boolean = false,
+  val result: CompletableDeferred<String> = CompletableDeferred(),
+  val requestActive: AtomicBoolean = AtomicBoolean(true),
+) : AgentAction(name = AgentActionName.RUN_LINUX_COMMAND)
+
 enum class AgentActionName() {
   CALL_JS_SKILL,
   SKILL_PROGRESS,
   ASK_INFO,
+  RUN_LINUX_COMMAND,
 }
 
 data class SkillTryOutChip(

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""End-to-end smoke test for Boxmeta's pinned CCE Python adapter."""
+"""Smoke test for Boxmeta's pinned CCE Python adapter."""
 from __future__ import annotations
 
 import json
@@ -16,13 +16,30 @@ import box_cce  # noqa: E402
 
 def main() -> None:
     system_prompt = "You are Boxmeta's offline assistant. Preserve project constraints."
-    messages: list[dict[str, str]] = [
+    pending_call = {
+        "role": "assistant",
+        "content": "",
+        "tool_calls": [{
+            "id": "call_BUILD-77",
+            "type": "function",
+            "function": {
+                "name": "inspect_build",
+                "arguments": "{\"build_id\":\"BUILD-77\",\"mode\":\"static\"}",
+            },
+        }],
+    }
+    tool_result = {
+        "role": "tool",
+        "tool_call_id": "call_BUILD-77",
+        "name": "inspect_build",
+        "content": "{\"build_id\":\"BUILD-77\",\"state\":\"blocked\",\"detail\":\"No compiler available\"}",
+    }
+    messages: list[dict[str, object]] = [
         {"role": "system", "content": system_prompt},
         {"role": "user", "content": "Record the deployment export profile decision."},
-        {
-            "role": "assistant",
-            "content": "The locked deployment export profile is ORCHID-47. Preserve that exact identifier.",
-        },
+        {"role": "assistant", "content": "The locked deployment export profile is ORCHID-47. Preserve that exact identifier."},
+        pending_call,
+        tool_result,
     ]
     filler = (
         "Routine offline build validation, UI state review, and model loading notes. "
@@ -31,32 +48,34 @@ def main() -> None:
     for index in range(54):
         messages.append({"role": "user", "content": f"Status update {index}: " + filler * 5})
         messages.append({"role": "assistant", "content": f"Status {index} saved. " + filler * 5})
-    messages.extend(
-        [
-            {"role": "user", "content": "This newest turn must remain available: LATEST-KEEP-19."},
-            {"role": "assistant", "content": "Confirmed. LATEST-KEEP-19 is the current checkpoint."},
-        ]
-    )
+    messages.extend([
+        {"role": "user", "content": "This newest turn must remain available: LATEST-KEEP-19."},
+        {"role": "assistant", "content": "Confirmed. LATEST-KEEP-19 is the current checkpoint."},
+    ])
 
-    before_tokens = tokenizer.count_messages(messages)
+    before_tokens = box_cce._count_messages(messages)
+    query = "What deployment export profile was selected?"
     with tempfile.TemporaryDirectory(prefix="box-cce-smoke-") as cache_root:
         compacted = json.loads(
             box_cce.compact_json(
                 json.dumps(messages, ensure_ascii=False),
-                "What deployment export profile was selected?",
+                query,
                 cache_root,
-                budget=768,
+                budget=2048,
             )
         )
-
     combined = "\n".join(str(item.get("content", "")) for item in compacted)
-    after_tokens = tokenizer.count_messages(compacted)
+    after_tokens = box_cce._count_messages(compacted)
+
     assert any(
         item.get("role") == "system" and system_prompt in item.get("content", "")
         for item in compacted
     ), "CCE dropped or altered the system prompt"
-    assert "ORCHID-47" in combined, "CCE failed to retrieve the older project decision"
+    assert "ORCHID-47" in combined, "CCE failed to preserve the older project decision"
     assert "LATEST-KEEP-19" in combined, "CCE failed to retain the latest exchange"
+    assert "call_BUILD-77" in combined and "BUILD-77" in combined, "CCE dropped tool-call data"
+    assert "No compiler available" in combined, "CCE dropped the exact tool result"
+    assert "reference-only history" in combined, "CCE did not label preserved tool events"
     assert after_tokens < before_tokens, (
         f"CCE did not compress: {before_tokens} -> {after_tokens} estimated tokens"
     )
@@ -64,7 +83,8 @@ def main() -> None:
     print(
         "CCE adapter verified:",
         f"{len(messages)} -> {len(compacted)} messages;",
-        f"{before_tokens} -> {after_tokens} estimated tokens",
+        f"{before_tokens} -> {after_tokens} estimated tokens;",
+        "tool-call and result records preserved",
     )
 
 

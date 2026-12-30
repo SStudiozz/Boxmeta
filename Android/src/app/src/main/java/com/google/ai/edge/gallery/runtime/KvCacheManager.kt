@@ -2,6 +2,12 @@ package com.google.ai.edge.gallery.runtime
 
 import android.content.Context
 import java.io.File
+import java.nio.file.Files
+import java.nio.file.LinkOption
+import java.nio.file.Path
+import java.nio.file.SimpleFileVisitor
+import java.nio.file.FileVisitResult
+import java.nio.file.attribute.BasicFileAttributes
 
 /** Manages direct, app-private llama.cpp KV snapshots. */
 object KvCacheManager {
@@ -26,18 +32,23 @@ object KvCacheManager {
     fun getEntries(context: Context): List<Entry> {
         purgeLegacyCacheFiles(context)
         val root = directory(context)
-        if (!root.isDirectory) return emptyList()
+        if (!root.isDirectory || Files.isSymbolicLink(root.toPath())) return emptyList()
         val rootPath = root.canonicalFile.toPath()
         return root.listFiles().orEmpty()
-            .filter { it.isFile && it.name.endsWith(".state") }
+            .filter {
+                it.isFile && !Files.isSymbolicLink(it.toPath()) && it.name.endsWith(".state")
+            }
             .mapNotNull { state ->
                 runCatching {
                     val canonical = state.canonicalFile.toPath()
                     if (!canonical.startsWith(rootPath)) return@runCatching null
                     val metadata = File(state.path + ".meta")
+                    val metadataBytes = if (
+                        metadata.isFile && !Files.isSymbolicLink(metadata.toPath())
+                    ) metadata.length() else 0L
                     Entry(
                         key = state.name,
-                        sizeBytes = state.length() + (if (metadata.isFile) metadata.length() else 0L),
+                        sizeBytes = state.length() + metadataBytes,
                         modifiedAt = state.lastModified(),
                     )
                 }.getOrNull()
@@ -52,34 +63,65 @@ object KvCacheManager {
 
     fun delete(context: Context, key: String): Boolean {
         if (!key.matches(Regex("[0-9a-f]{64}_[A-Za-z0-9_-]{1,63}\\.state"))) return false
-        val root = directory(context).canonicalFile
-        val target = File(root, key).canonicalFile
-        if (!target.toPath().startsWith(root.toPath()) || !target.isFile) return false
+        val rootDir = directory(context)
+        if (Files.isSymbolicLink(rootDir.toPath())) return false
+        val root = rootDir.canonicalFile
+        val target = File(root, key)
+        if (Files.isSymbolicLink(target.toPath()) || !target.isFile) return false
+        if (!target.canonicalFile.toPath().startsWith(root.toPath())) return false
         val metadata = File(target.path + ".meta")
         val temp = File(target.path + ".tmp")
         val metaTemp = File(metadata.path + ".tmp")
-        val stateDeleted = target.delete()
-        val metadataDeleted = !metadata.exists() || metadata.delete()
-        temp.delete()
-        metaTemp.delete()
-        return stateDeleted && metadataDeleted
+        return runCatching {
+            val stateDeleted = Files.deleteIfExists(target.toPath())
+            val metadataDeleted = Files.deleteIfExists(metadata.toPath()) || !Files.exists(metadata.toPath())
+            val tempDeleted = Files.deleteIfExists(temp.toPath()) || !Files.exists(temp.toPath())
+            val metaTempDeleted = Files.deleteIfExists(metaTemp.toPath()) || !Files.exists(metaTemp.toPath())
+            stateDeleted && metadataDeleted && tempDeleted && metaTempDeleted
+        }.getOrDefault(false)
     }
 
     fun clearAll(context: Context): Boolean {
         purgeLegacyCacheFiles(context)
         val root = directory(context)
-        if (!root.exists()) return true
-        var success = true
-        root.listFiles()?.forEach { if (!it.deleteRecursively()) success = false }
-        return success
+        if (!Files.exists(root.toPath(), LinkOption.NOFOLLOW_LINKS)) return true
+        return deleteTreeWithoutFollowingLinks(root.toPath())
     }
 
     /** Remove cache files left by the previous AES-GCM staging implementation. */
     private fun purgeLegacyCacheFiles(context: Context) {
         val root = directory(context)
-        root.listFiles()?.filter {
-            it.name.endsWith(".enc") || it.name.endsWith(".enc.tmp")
-        }?.forEach { it.delete() }
-        File(context.cacheDir, "kv-cache-working").deleteRecursively()
+        if (!Files.isSymbolicLink(root.toPath())) {
+            root.listFiles()?.filter {
+                !Files.isSymbolicLink(it.toPath()) &&
+                    (it.name.endsWith(".enc") || it.name.endsWith(".enc.tmp"))
+            }?.forEach { runCatching { Files.deleteIfExists(it.toPath()) } }
+        }
+        deleteTreeWithoutFollowingLinks(File(context.cacheDir, "kv-cache-working").toPath())
+    }
+
+    /** Remove cache data without following symlinks. */
+    private fun deleteTreeWithoutFollowingLinks(target: Path): Boolean {
+        if (!Files.exists(target, LinkOption.NOFOLLOW_LINKS)) return true
+        return try {
+            Files.walkFileTree(target, object : SimpleFileVisitor<Path>() {
+                override fun visitFile(file: Path, attrs: BasicFileAttributes): FileVisitResult {
+                    Files.deleteIfExists(file)
+                    return FileVisitResult.CONTINUE
+                }
+
+                override fun postVisitDirectory(
+                    dir: Path,
+                    error: java.io.IOException?,
+                ): FileVisitResult {
+                    if (error != null) throw error
+                    Files.deleteIfExists(dir)
+                    return FileVisitResult.CONTINUE
+                }
+            })
+            true
+        } catch (_: Exception) {
+            false
+        }
     }
 }

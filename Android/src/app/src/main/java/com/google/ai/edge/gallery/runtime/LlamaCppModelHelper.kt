@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.util.Log
 import java.security.MessageDigest
+import java.util.concurrent.ConcurrentHashMap
 import org.json.JSONArray
 import com.google.ai.edge.gallery.data.ConfigKeys
 import com.google.ai.edge.gallery.data.DEFAULT_TEMPERATURE
@@ -25,7 +26,7 @@ private const val TAG = "BoxLlamaCppModelHelper"
 object LlamaCppModelHelper : LlmModelHelper {
 
     // Indexed by model name
-    private val engines: MutableMap<String, LlamaCppEngine> = mutableMapOf()
+    private val engines = ConcurrentHashMap<String, LlamaCppEngine>()
 
     fun clearCacheEntry(context: Context, entryKey: String): Boolean {
         val fileName = entryKey.substringAfterLast('/')

@@ -20,8 +20,8 @@
 
     <uses-sdk
         android:minSdkVersion="35"
-        android:compileSdkVersion ="36"
-        android:targetSdkVersion="36" />
+        android:compileSdkVersion ="37"
+        android:targetSdkVersion="37" />
 
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
@@ -53,6 +53,7 @@
     <application
         android:name="com.box.gallery.GalleryApplication"
         android:allowBackup="false"
+        android:extractNativeLibs="true"
         android:hasFragileUserData="true"
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:fullBackupContent="@xml/backup_rules"
@@ -64,7 +65,7 @@
         android:theme="@style/Theme.Gallery"
         android:memtagMode="async"
         android:enableOnBackInvokedCallback="true"
-        tools:targetApi="36">
+        tools:targetApi="37">
         <!--
           android:configChanges="uiMode" tells the system don't destroy and
           recreate the activity when UI mode changes (e.g. setting dark mode).

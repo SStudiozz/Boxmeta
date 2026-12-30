@@ -7,11 +7,13 @@ on:
     paths:
       - "Android/src/**"
       - "scripts/**"
+      - "THIRD_PARTY_NOTICES_AGENT_LINUX.md"
       - ".github/workflows/android-build.yml"
   pull_request:
     paths:
       - "Android/src/**"
       - "scripts/**"
+      - "THIRD_PARTY_NOTICES_AGENT_LINUX.md"
       - ".github/workflows/android-build.yml"
   workflow_dispatch:
 
@@ -51,7 +53,7 @@ jobs:
           SDKMANAGER="$(find "$ANDROID_HOME/cmdline-tools" -type f -name sdkmanager | sort -V | tail -n 1)"
           test -x "$SDKMANAGER"
           yes | "$SDKMANAGER" --licenses
-          "$SDKMANAGER" "platforms;android-36" "build-tools;36.0.0" "ndk;27.2.12479018" "ndk;28.2.13676358" "cmake;3.22.1"
+          "$SDKMANAGER" "platforms;android-36" "platforms;android-37.2" "build-tools;36.0.0" "ndk;27.2.12479018" "ndk;28.2.13676358" "cmake;3.22.1"
 
       - name: Set up Python 3.12 for ExecuTorch
         uses: actions/setup-python@v5
@@ -66,19 +68,27 @@ jobs:
       - name: Build MobileMoE ExecuTorch 1.6.0 ARM64 JNI runtime
         run: bash scripts/build-mobilemoe-android.sh
 
-      - name: Verify submodules
+      - name: Build pinned Android ARM64 PRoot runtime
+        env:
+          ANDROID_NDK_HOME: /usr/local/lib/android/sdk/ndk/28.2.13676358
+          ANDROID_NDK_ROOT: /usr/local/lib/android/sdk/ndk/28.2.13676358
+        run: bash scripts/build-proot-android.sh
+
+      - name: Verify native runtimes and submodules
         run: |
           test -f Android/src/llama.cpp/CMakeLists.txt
           test -f Android/src/stable-diffusion.cpp/CMakeLists.txt
           test -s Android/src/app/src/main/jniLibs/arm64-v8a/libmobilemoe.so
+          test -s Android/src/app/src/main/jniLibs/arm64-v8a/libproot-userland.so
+          test -s Android/src/app/src/main/jniLibs/arm64-v8a/libproot-loader.so
 
       - name: Assemble debug APK
         working-directory: Android/src
         env:
           ANDROID_HOME: /usr/local/lib/android/sdk
           ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
-          ANDROID_NDK_HOME: /usr/local/lib/android/sdk/ndk/27.2.12479018
-          ANDROID_NDK_ROOT: /usr/local/lib/android/sdk/ndk/27.2.12479018
+          ANDROID_NDK_HOME: /usr/local/lib/android/sdk/ndk/28.2.13676358
+          ANDROID_NDK_ROOT: /usr/local/lib/android/sdk/ndk/28.2.13676358
         run: |
           chmod +x ./gradlew
           ./gradlew --no-daemon --stacktrace :app:testDebugUnitTest :app:assembleDebug

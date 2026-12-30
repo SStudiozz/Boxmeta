@@ -48,9 +48,11 @@ import com.google.ai.edge.litertlm.ExperimentalApi
 import com.google.ai.edge.litertlm.ToolProvider
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import org.json.JSONArray
@@ -281,9 +283,19 @@ open class LlmChatViewModelBase() : ChatViewModel() {
       // Loading.
       addMessage(model = model, message = ChatMessageLoading(accelerator = accelerator))
 
-      // Wait for instance to be initialized.
-      while (model.instance == null) {
-        delay(100)
+      // Bound readiness waits so failed model loads cannot retain a loading state.
+      val modelReady = withTimeoutOrNull(30_000L) {
+        while (model.instance == null) delay(100)
+        true
+      } ?: false
+      if (!modelReady) {
+        if (getLastMessage(model = model) is ChatMessageLoading) {
+          removeLastMessage(model = model)
+        }
+        setInProgress(false)
+        setPreparing(false)
+        onError("Model initialization did not complete within 30 seconds.")
+        return@launch
       }
       delay(500)
 
@@ -490,23 +502,39 @@ open class LlmChatViewModelBase() : ChatViewModel() {
       // Reset is a new conversation: don't attach future messages to the old DB chat.
       currentConversationId = null
 
-      while (true) {
-        try {
-          model.runtimeHelper.resetConversation(
-            model = model,
-            supportImage = supportImage,
-            supportAudio = supportAudio,
-            systemInstruction = systemInstruction,
-            tools = tools,
-            enableConversationConstrainedDecoding = enableConversationConstrainedDecoding,
-          )
-          break
-        } catch (e: Exception) {
-          Log.d(TAG, "Failed to reset session. Trying again")
-        }
-        delay(200)
+      val resetSucceeded = try {
+        withTimeoutOrNull(15_000L) {
+          while (true) {
+            try {
+              model.runtimeHelper.resetConversation(
+                model = model,
+                supportImage = supportImage,
+                supportAudio = supportAudio,
+                systemInstruction = systemInstruction,
+                tools = tools,
+                enableConversationConstrainedDecoding = enableConversationConstrainedDecoding,
+              )
+              return@withTimeoutOrNull true
+            } catch (cancelled: CancellationException) {
+              throw cancelled
+            } catch (error: Exception) {
+              Log.d(TAG, "Failed to reset session; retrying", error)
+              delay(200)
+            }
+          }
+          @Suppress("UNREACHABLE_CODE")
+          false
+        } ?: false
+      } finally {
+        setIsResettingSession(false)
       }
-      setIsResettingSession(false)
+      if (!resetSucceeded) {
+        addMessage(
+          model = model,
+          message = ChatMessageError(content = "Session reset timed out. Reinitialize the model and retry."),
+        )
+        return@launch
+      }
       onDone()
     }
   }
@@ -518,9 +546,14 @@ open class LlmChatViewModelBase() : ChatViewModel() {
     allowThinking: Boolean = false,
   ) {
     viewModelScope.launch(Dispatchers.Default) {
-      // Wait for model to be initialized.
-      while (model.instance == null) {
-        delay(100)
+      // Bound readiness wait so a failed model load cannot suspend run-again forever.
+      val modelReady = withTimeoutOrNull(30_000L) {
+        while (model.instance == null) delay(100)
+        true
+      } ?: false
+      if (!modelReady) {
+        onError("Model initialization did not complete within 30 seconds.")
+        return@launch
       }
 
       // Clone the clicked message and add it.
