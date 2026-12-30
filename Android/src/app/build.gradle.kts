@@ -106,6 +106,8 @@ dependencies {
   implementation(libs.androidx.webkit)
   implementation("androidx.documentfile:documentfile:1.1.0")
   implementation(libs.litertlm)
+  // Pin the patched Guava Android artifact required by this LiteRT-LM release.
+  implementation(libs.guava)
   implementation(libs.commonmark)
   implementation(libs.richtext)
   implementation(libs.tflite)

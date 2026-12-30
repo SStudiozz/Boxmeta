@@ -19,8 +19,8 @@ lifecycleProcess = "2.8.7"
 webkit = "1.18.0"
 protobuf = "0.10.1"
 protobufJavaLite = "4.37.1"
-#noinspection GradleDependency
-litertlm = "0.10.0"
+litertlm = "0.21.0"
+guavaAndroid = "33.8.0-android"
 commonmark = "1.0.0-alpha05"
 richtext = "1.0.0-alpha05"
 playServicesTfliteJava = "16.5.0"
@@ -75,6 +75,7 @@ com-google-code-gson = { group = "com.google.code.gson", name = "gson", version.
 androidx-lifecycle-process = { group = "androidx.lifecycle", name = "lifecycle-process", version.ref = "lifecycleProcess" }
 androidx-webkit = { group = "androidx.webkit", name = "webkit", version.ref = "webkit"}
 litertlm = { group = "com.google.ai.edge.litertlm", name = "litertlm-android", version.ref = "litertlm" }
+guava = { group = "com.google.guava", name = "guava", version.ref = "guavaAndroid" }
 commonmark = { group = "com.halilibo.compose-richtext", name = "richtext-commonmark", version.ref = "commonmark" }
 richtext = { group = "com.halilibo.compose-richtext", name = "richtext-ui-material3", version.ref = "richtext" }
 tflite = { group = "com.google.android.gms", name = "play-services-tflite-java", version.ref = "playServicesTfliteJava" }

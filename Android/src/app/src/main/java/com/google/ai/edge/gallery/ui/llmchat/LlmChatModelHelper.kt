@@ -40,6 +40,7 @@ import com.google.ai.edge.litertlm.Engine
 import com.google.ai.edge.litertlm.EngineConfig
 import com.google.ai.edge.litertlm.ExperimentalApi
 import com.google.ai.edge.litertlm.ExperimentalFlags
+import com.google.ai.edge.litertlm.ExecutorStats
 import com.google.ai.edge.litertlm.Message
 import com.google.ai.edge.litertlm.MessageCallback
 import com.google.ai.edge.litertlm.SamplerConfig
@@ -48,16 +49,22 @@ import java.io.ByteArrayOutputStream
 import java.util.concurrent.CancellationException
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CoroutineScope
 
 private const val TAG = "AGLlmChatModelHelper"
 
-data class LlmModelInstance(val engine: Engine, var conversation: Conversation)
+data class LlmModelInstance(
+  val engine: Engine,
+  var conversation: Conversation,
+  val lastCumulativeDecodeTokens: AtomicLong = AtomicLong(0L),
+)
 
 object LlmChatModelHelper : LlmModelHelper {
   // Indexed by model name.
   private val cleanUpListeners = ConcurrentHashMap<String, CleanUpListener>()
   private val conversationCreationLock = Any()
+  private val engineCreationLock = Any()
 
   @OptIn(ExperimentalApi::class) // opt-in experimental flags
   override fun initialize(
@@ -123,9 +130,16 @@ object LlmChatModelHelper : LlmModelHelper {
     var engine: Engine? = null
     var conversation: Conversation? = null
     try {
-      val loadedEngine = Engine(engineConfig)
+      val loadedEngine = synchronized(engineCreationLock) {
+        val previousBenchmarkFlag = ExperimentalFlags.enableBenchmark
+        ExperimentalFlags.enableBenchmark = true
+        try {
+          Engine(engineConfig).also { it.initialize() }
+        } finally {
+          ExperimentalFlags.enableBenchmark = previousBenchmarkFlag
+        }
+      }
       engine = loadedEngine
-      loadedEngine.initialize()
 
       val createdConversation = synchronized(conversationCreationLock) {
         ExperimentalFlags.enableConversationConstrainedDecoding =
@@ -281,6 +295,10 @@ object LlmChatModelHelper : LlmModelHelper {
     }
 
     val conversation = instance.conversation
+    val maxOutputTokens = model.getIntConfigValue(
+      key = ConfigKeys.MAX_TOKENS,
+      defaultValue = DEFAULT_MAX_TOKEN,
+    ).coerceIn(1, 4096)
 
     val contents = mutableListOf<Content>()
     for (image in images) {
@@ -294,46 +312,99 @@ object LlmChatModelHelper : LlmModelHelper {
       contents.add(Content.Text(input))
     }
 
-    try {
-      conversation.sendMessageAsync(
-        Contents.of(contents),
-        object : MessageCallback {
-          override fun onMessage(message: Message) {
-            resultListener(message.toString(), false, message.channels["thought"])
-          }
-
-          override fun onDone() {
-            try {
-              resultListener("", true, null)
-            } finally {
-              finishCleanup()
-            }
-          }
-
-          override fun onError(throwable: Throwable) {
-            try {
-              if (throwable is CancellationException) {
-                Log.i(TAG, "The inference is cancelled.")
-                resultListener("", true, null)
-              } else {
-                Log.e(TAG, "onError", throwable)
-                onError("Error: ${throwable.message}")
-              }
-            } finally {
-              finishCleanup()
-            }
-          }
-        },
-        extraContext ?: emptyMap(),
-      )
-    } catch (error: Exception) {
-      Log.e(TAG, "Failed to start LiteRT inference", error)
+    fun finishInferenceSuccessfully() {
       try {
-        onError("Error: ${error.message}")
+        resultListener("", true, null)
       } finally {
         finishCleanup()
       }
     }
+
+    fun finishInferenceWithError(throwable: Throwable) {
+      try {
+        if (throwable is CancellationException) {
+          Log.i(TAG, "The inference is cancelled.")
+          resultListener("", true, null)
+        } else {
+          Log.e(TAG, "LiteRT inference failed", throwable)
+          onError("Error: " + throwable.message)
+        }
+      } finally {
+        finishCleanup()
+      }
+    }
+
+    fun sendPass(passContents: Contents, passTokenLimit: Int, allowContinuation: Boolean) {
+      try {
+        conversation.sendMessageStream(
+          passContents,
+          object : MessageCallback {
+            private var hitOutputLimit = false
+
+            override fun onMessage(message: Message) {
+              val finishReason = message.finishReason
+              if (finishReason != null) {
+                val cumulativeTokens = message.executorStats?.generatedDecodeTokenCount()
+                if (cumulativeTokens != null) {
+                  val previousTokens = instance.lastCumulativeDecodeTokens.getAndSet(cumulativeTokens)
+                  val passTokens = generatedTokenDelta(cumulativeTokens, previousTokens)
+                  hitOutputLimit = allowContinuation &&
+                    shouldContinueLiteRtAfterLimit(
+                      finishReason = finishReason,
+                      generatedTokens = passTokens,
+                      maxOutputTokens = passTokenLimit,
+                    )
+                  Log.d(
+                    TAG,
+                    "LiteRT turn ended: reason=" + finishReason +
+                      ", generated=" + passTokens +
+                      ", limit=" + passTokenLimit +
+                      ", continue=" + hitOutputLimit,
+                  )
+                } else {
+                  Log.w(TAG, "LiteRT did not return executor token metrics; continuation disabled.")
+                }
+              } else {
+                val responseText = message.toString()
+                if (responseText.isNotEmpty() || message.channels["thought"] != null) {
+                  resultListener(responseText, false, message.channels["thought"])
+                }
+              }
+            }
+
+            override fun onDone() {
+              if (allowContinuation && hitOutputLimit && !cleanupCalled.get()) {
+                Log.i(TAG, "LiteRT output cap reached; continuing once for 15 tokens.")
+                sendPass(
+                  Contents.of(
+                    "Continue the previous answer exactly where it stopped. " +
+                      "Do not repeat earlier text or add an introduction. Finish the current thought."
+                  ),
+                  passTokenLimit = 15,
+                  allowContinuation = false,
+                )
+              } else {
+                finishInferenceSuccessfully()
+              }
+            }
+
+            override fun onError(throwable: Throwable) {
+              finishInferenceWithError(throwable)
+            }
+          },
+          extraContext ?: emptyMap(),
+          maxOutputToken = passTokenLimit,
+        )
+      } catch (error: Exception) {
+        finishInferenceWithError(error)
+      }
+    }
+
+    sendPass(
+      passContents = Contents.of(contents),
+      passTokenLimit = maxOutputTokens,
+      allowContinuation = true,
+    )
   }
 
   private fun Bitmap.toPngByteArray(): ByteArray {
