@@ -267,7 +267,7 @@ open class LlmChatViewModelBase() : ChatViewModel() {
                   "tool" -> "Tool"
                   else -> "User"
                 }
-                transcript.append(speaker).append(": ").append(content).append("\\n\\n")
+                transcript.append(speaker).append(": ").append(content).append("\n\n")
               }
             }
             val systemInstruction = compactedSystemPrompt.ifBlank { _currentSystemPrompt.value }
@@ -279,9 +279,9 @@ open class LlmChatViewModelBase() : ChatViewModel() {
                 else Contents.of(Content.Text(systemInstruction)),
             )
             inferenceInput =
-              "Earlier conversation context (compressed):\\n" +
+              "Earlier conversation context (compressed):\n" +
                 transcript.toString().trim() +
-                "\\n\\nCurrent user message:\\n" + input
+                "\n\nCurrent user message:\n" + input
             Log.i(TAG, "CCE compacted ${model.name} history at $threshold tokens")
           }
         } catch (e: Exception) {
