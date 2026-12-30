@@ -32,8 +32,8 @@ Status: source cleanup committed; build/device verification still required. The 
 ## Phase 3 — inference memory optimization (medium)
 
 1. Separate llama.cpp context length from batch size (implemented: context remains unchanged).
-2. Expose a per-imported-GGUF maximum prompt batch setting (32–4096, default 512); the model configuration slider is wired through Kotlin, JNI and llama.cpp.
-3. Keep batch-size validation in the existing C++ inference boundary; no Rust dependency or Rust build step is required.
+2. Expose a per-imported-GGUF maximum prompt batch setting (32–4096, default 512); the setting is wired through the model configuration UI, Kotlin, JNI and llama.cpp.
+3. Keep batch-size validation in the existing C++ inference boundary and split prompt prefill into contiguous chunks no larger than n_batch; apply the same chunking to prompt benchmarks. No Rust dependency or Rust build step is required.
 4. Preserve GGUF mmap; do not enable mlock by default.
 5. Instrument actual PSS and generation throughput across context sizes.
 6. Add cache interfaces only after confirming the pinned engine exposes stable state serialization APIs.
@@ -106,4 +106,4 @@ Status: source cleanup committed; build/device verification still required. The 
 
 ## Current implementation boundary
 
-This phase removes Whisper and the unused Qualcomm/Google Tensor payloads, and adds a configurable batch-size control for imported GGUF models. The setting is bounded in C++ and flows through the Kotlin/JNI interface; prompt prefill is decoded in chunks no larger than the configured batch. No Rust component or Rust build step is required. No MobileMoE engine, sandbox runtime, supervisor, terminal, browser worker, artifact manager or Context Manager is claimed as implemented.
+This phase removes Whisper and the unused Qualcomm/Google Tensor payloads, and adds a configurable 32–4096 batch-size control for imported GGUF models. The setting is bounded in C++ and flows through the UI/Kotlin/JNI interface; prompt prefill and benchmark prefill are decoded in chunks no larger than the configured batch. No Rust component or Rust build step is required. No MobileMoE engine, sandbox runtime, supervisor, terminal, browser worker, artifact manager or Context Manager is claimed as implemented.
