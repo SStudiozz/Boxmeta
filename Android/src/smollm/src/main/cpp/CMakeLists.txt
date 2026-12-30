@@ -18,7 +18,7 @@ if (BOX_ENABLE_RUST_BATCH_POLICY)
         message(FATAL_ERROR "No Rust target mapping for Android ABI: ${ANDROID_ABI}")
     endif()
 
-    set(BOX_RUST_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../rust/batch_policy")
+    set(BOX_RUST_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../../rust/batch_policy")
     set(BOX_RUST_MANIFEST "${BOX_RUST_DIR}/Cargo.toml")
     set(BOX_RUST_TARGET_DIR "${CMAKE_CURRENT_BINARY_DIR}/rust-target")
     set(BOX_RUST_LIBRARY "${BOX_RUST_TARGET_DIR}/${BOX_RUST_TARGET}/release/libbox_batch_policy.a")
