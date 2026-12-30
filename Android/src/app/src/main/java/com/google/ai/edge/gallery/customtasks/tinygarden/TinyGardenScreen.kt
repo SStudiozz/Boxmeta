@@ -107,6 +107,7 @@ import com.google.ai.edge.gallery.ui.common.textandvoiceinput.HoldToDictateViewM
 import com.google.ai.edge.gallery.ui.common.textandvoiceinput.TextAndVoiceInput
 import com.google.ai.edge.gallery.ui.common.textandvoiceinput.VoiceRecognizerOverlay
 import com.google.ai.edge.gallery.ui.modelmanager.ModelManagerViewModel
+import com.google.ai.edge.gallery.ui.render.RenderResolutionSettings
 import com.google.ai.edge.gallery.ui.theme.customColors
 import com.google.ai.edge.litertlm.ToolProvider
 import com.google.common.io.BaseEncoding
@@ -591,11 +592,11 @@ fun MainUi(
                 // Load page.
                 //
                 // http://appassets.androidplatform.net' is the recommended, reserved domain.
-                var url = "$ASSETS_BASE_URL/assets/tinygarden/index.html"
+                var url = "$ASSETS_BASE_URL/assets/tinygarden/index.html?renderScale=${RenderResolutionSettings.get(context).scale}"
                 if (!viewModel.dataStoreRepository.getHasRunTinyGarden()) {
                   Log.d(TAG, "First time running Tiny Garden. Showing tutorial screen...")
                   viewModel.dataStoreRepository.setHasRunTinyGarden(true)
-                  url = "$url?tutorial=1"
+                  url = "$url&tutorial=1"
                 }
                 loadUrl(url)
               }

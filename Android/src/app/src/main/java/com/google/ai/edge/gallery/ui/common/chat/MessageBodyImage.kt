@@ -20,18 +20,27 @@ import android.graphics.Bitmap
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.platform.LocalDensity
 import com.google.ai.edge.gallery.R
 import kotlin.math.ceil
+import kotlin.math.roundToInt
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 @Composable
 fun MessageBodyImage(
@@ -40,43 +49,33 @@ fun MessageBodyImage(
   modifier: Modifier = Modifier,
 ) {
   val imageCount = message.bitmaps.size
-  // Single image.
   if (imageCount == 1) {
     val bitmap = message.bitmaps[0]
-    val imageBitMap = message.imageBitMaps[0]
-    val bitmapWidth = bitmap.width
-    val bitmapHeight = bitmap.height
     val maxSize = message.maxSize
-    var imageWidth = bitmapWidth
-    var imageHeight = bitmapHeight
+    var imageWidth = bitmap.width
+    var imageHeight = bitmap.height
     if (imageWidth >= maxSize || imageHeight >= maxSize) {
       imageWidth =
-        if (bitmapWidth >= bitmapHeight) maxSize
-        else (maxSize.toFloat() / bitmapHeight * bitmapWidth).toInt()
+        if (bitmapWidthIsLandscape(bitmap)) maxSize
+        else (maxSize.toFloat() / bitmap.height * bitmap.width).toInt()
       imageHeight =
-        if (bitmapHeight >= bitmapWidth) maxSize
-        else (maxSize.toFloat() / bitmapWidth * bitmapHeight).toInt()
+        if (bitmap.height >= bitmap.width) maxSize
+        else (maxSize.toFloat() / bitmap.width * bitmap.height).toInt()
     }
-
-    Image(
-      bitmap = imageBitMap,
+    val maxPreviewPx = with(LocalDensity.current) { maxSize.dp.roundToPx() }.coerceAtLeast(1)
+    ThumbnailImage(
+      bitmap = bitmap,
+      maxDimensionPx = maxPreviewPx,
       contentDescription = stringResource(R.string.cd_user_image),
-      modifier =
-        modifier.height(imageHeight.dp).width(imageWidth.dp).clickable {
-          onImageClicked(message.bitmaps, 0)
-        },
+      modifier = modifier.height(imageHeight.dp).width(imageWidth.dp),
       contentScale = ContentScale.Fit,
+      onClick = { onImageClicked(message.bitmaps, 0) },
     )
-  }
-  // Multiple images.
-  //
-  // Lay them out in a grid.
-  else {
+  } else {
     var colCount = 3
-    if (imageCount == 4) {
-      colCount = 2
-    }
+    if (imageCount == 4) colCount = 2
     val rowCount = ceil(imageCount.toFloat() / colCount).toInt()
+    val maxPreviewPx = with(LocalDensity.current) { 100.dp.roundToPx() }.coerceAtLeast(1)
     Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(2.dp)) {
       for (row in 0..<rowCount) {
         Row(
@@ -85,19 +84,15 @@ fun MessageBodyImage(
         ) {
           for (col in 0..<colCount) {
             val imageIndex = row * colCount + col
-            if (imageIndex >= imageCount) {
-              return@Row
-            }
-            val imageBitMap = message.imageBitMaps[imageIndex]
-            Image(
-              bitmap = imageBitMap,
+            if (imageIndex >= imageCount) return@Row
+            ThumbnailImage(
+              bitmap = message.bitmaps[imageIndex],
+              maxDimensionPx = maxPreviewPx,
               contentDescription =
                 stringResource(R.string.cd_user_image_in_group, imageIndex + 1, imageCount),
-              modifier =
-                Modifier.height(100.dp).width(100.dp).clickable {
-                  onImageClicked(message.bitmaps, imageIndex)
-                },
+              modifier = Modifier.height(100.dp).width(100.dp),
               contentScale = ContentScale.Crop,
+              onClick = { onImageClicked(message.bitmaps, imageIndex) },
             )
           }
         }
@@ -105,3 +100,43 @@ fun MessageBodyImage(
     }
   }
 }
+
+@Composable
+internal fun ThumbnailImage(
+  bitmap: Bitmap,
+  maxDimensionPx: Int,
+  contentDescription: String,
+  modifier: Modifier,
+  contentScale: ContentScale,
+  onClick: () -> Unit = {},
+) {
+  val thumbnail by produceState<ImageBitmap?>(null, bitmap, maxDimensionPx) {
+    value = withContext(Dispatchers.Default) {
+      val longestSide = maxOf(bitmap.width, bitmap.height)
+      if (longestSide <= maxDimensionPx) {
+        bitmap.asImageBitmap()
+      } else {
+        val ratio = maxDimensionPx.toFloat() / longestSide
+        Bitmap.createScaledBitmap(
+          bitmap,
+          (bitmap.width * ratio).roundToInt().coerceAtLeast(1),
+          (bitmap.height * ratio).roundToInt().coerceAtLeast(1),
+          true,
+        ).asImageBitmap()
+      }
+    }
+  }
+
+  if (thumbnail != null) {
+    Image(
+      bitmap = thumbnail!!,
+      contentDescription = contentDescription,
+      modifier = modifier.clickable(onClick = onClick),
+      contentScale = contentScale,
+    )
+  } else {
+    Box(modifier = modifier)
+  }
+}
+
+private fun bitmapWidthIsLandscape(bitmap: Bitmap): Boolean = bitmap.width >= bitmap.height

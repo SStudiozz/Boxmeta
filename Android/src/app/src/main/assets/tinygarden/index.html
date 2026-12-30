@@ -26,5 +26,64 @@ limitations under the License.
 <style>body,html{margin:0;padding:0;width:100%;height:100%;overflow:hidden}</style><link rel="stylesheet" href="styles-63IRQW2E.css" media="print" onload="this.media='all'"><noscript><link rel="stylesheet" href="styles-63IRQW2E.css"></noscript></head>
 <body>
   <app-root></app-root>
+<script>
+(() => {
+  const requestedScale = Number(new URLSearchParams(location.search).get("renderScale") || "1");
+  const scale = requestedScale >= 0.99 ? 1 : requestedScale >= 0.7 ? 0.75 : 0.5;
+  if (scale === 1) return;
+
+  // Keep the game's logical 256x256 coordinate system while allocating smaller
+  // backing stores. CSS still displays the canvas at its normal layout size.
+  const NativeOffscreenCanvas = window.OffscreenCanvas;
+  if (NativeOffscreenCanvas) {
+    window.OffscreenCanvas = new Proxy(NativeOffscreenCanvas, {
+      construct(target, args) {
+        const logicalWidth = Number(args[0]) || 1;
+        const logicalHeight = Number(args[1]) || 1;
+        const canvas = Reflect.construct(target, [
+          Math.max(1, Math.round(logicalWidth * scale)),
+          Math.max(1, Math.round(logicalHeight * scale)),
+          ...args.slice(2),
+        ]);
+        const nativeGetContext = canvas.getContext.bind(canvas);
+        canvas.getContext = (type, options) => {
+          const context = nativeGetContext(type, options);
+          if (type === "2d" && context) context.setTransform(scale, 0, 0, scale, 0, 0);
+          return context;
+        };
+        return canvas;
+      },
+    });
+  }
+
+  const nativeCanvasGetContext = HTMLCanvasElement.prototype.getContext;
+  const logicalCanvasSizes = new WeakMap();
+  const patchedContexts = new WeakSet();
+  HTMLCanvasElement.prototype.getContext = function(type, ...args) {
+    let logicalSize = logicalCanvasSizes.get(this);
+    if (!logicalSize) {
+      logicalSize = { width: this.width, height: this.height };
+      logicalCanvasSizes.set(this, logicalSize);
+      if (type === "2d") {
+        this.width = Math.max(1, Math.round(logicalSize.width * scale));
+        this.height = Math.max(1, Math.round(logicalSize.height * scale));
+      }
+    }
+    const context = nativeCanvasGetContext.call(this, type, ...args);
+    if (type === "2d" && context && !patchedContexts.has(context)) {
+      context.setTransform(scale, 0, 0, scale, 0, 0);
+      const nativeDrawImage = context.drawImage.bind(context);
+      context.drawImage = (source, ...drawArgs) => {
+        if (NativeOffscreenCanvas && source instanceof NativeOffscreenCanvas && drawArgs.length === 2) {
+          return nativeDrawImage(source, 0, 0, logicalSize.width, logicalSize.height);
+        }
+        return nativeDrawImage(source, ...drawArgs);
+      };
+      patchedContexts.add(context);
+    }
+    return context;
+  };
+})();
+</script>
 <script src="main-K5DSW5YL.js" type="module"></script></body>
 </html>

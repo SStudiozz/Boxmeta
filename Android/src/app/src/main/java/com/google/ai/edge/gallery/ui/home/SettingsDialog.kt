@@ -54,6 +54,7 @@ import androidx.compose.material3.MultiChoiceSegmentedButtonRow
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -88,6 +89,8 @@ import com.google.ai.edge.gallery.ui.common.ClickableLink
 import com.google.ai.edge.gallery.ui.common.tos.AppTosDialog
 import com.google.ai.edge.gallery.ui.modelmanager.ModelManagerViewModel
 import com.google.ai.edge.gallery.ui.theme.ThemeSettings
+import com.google.ai.edge.gallery.ui.render.RenderResolutionPreset
+import com.google.ai.edge.gallery.ui.render.RenderResolutionSettings
 import com.google.ai.edge.gallery.ui.theme.labelSmallNarrow
 import java.time.Instant
 import java.time.ZoneId
@@ -116,6 +119,8 @@ fun SettingsDialog(
   val focusRequester = remember { FocusRequester() }
   val interactionSource = remember { MutableInteractionSource() }
   var showTos by remember { mutableStateOf(false) }
+  val context = LocalContext.current
+  var selectedRenderResolution by remember { mutableStateOf(RenderResolutionSettings.get(context)) }
 
   Dialog(onDismissRequest = onDismissed) {
     val focusManager = LocalFocusManager.current
@@ -153,7 +158,6 @@ fun SettingsDialog(
           modifier = Modifier.verticalScroll(rememberScrollState()).weight(1f, fill = false),
           verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-          val context = LocalContext.current
           // Theme switcher.
           Column(modifier = Modifier.fillMaxWidth().semantics(mergeDescendants = true) {}) {
             Text(
@@ -192,6 +196,36 @@ fun SettingsDialog(
                   },
                   checked = theme == selectedTheme,
                   label = { Text(themeLabel(theme)) },
+                )
+              }
+            }
+          }
+
+          // Game rendering resolution. This only scales Tiny Garden's raster canvases;
+          // Compose text, controls, and touch targets remain at native resolution.
+          Column(modifier = Modifier.fillMaxWidth().semantics(mergeDescendants = true) {}) {
+            Text(
+              "Game render resolution",
+              style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Medium),
+            )
+            Text(
+              "Native 100%, Balanced 75%, or Potato 50%. Applies when Tiny Garden is opened again.",
+              style = MaterialTheme.typography.bodySmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+              RenderResolutionPreset.values().forEachIndexed { index, preset ->
+                SegmentedButton(
+                  selected = preset == selectedRenderResolution,
+                  onClick = {
+                    selectedRenderResolution = preset
+                    RenderResolutionSettings.save(context, preset)
+                  },
+                  shape = SegmentedButtonDefaults.itemShape(
+                    index = index,
+                    count = RenderResolutionPreset.values().size,
+                  ),
+                  label = { Text(preset.label) },
                 )
               }
             }

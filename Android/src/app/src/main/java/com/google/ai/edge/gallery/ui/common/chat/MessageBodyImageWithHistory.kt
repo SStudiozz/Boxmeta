@@ -34,6 +34,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 
 /**
@@ -54,7 +55,6 @@ fun MessageBodyImageWithHistory(
 
   Column {
     val curImage = message.bitmaps[imageHistoryCurIndex.intValue]
-    val curImageBitmap = message.imageBitMaps[imageHistoryCurIndex.intValue]
 
     val bitmapWidth = curImage.width
     val bitmapHeight = curImage.height
@@ -65,26 +65,27 @@ fun MessageBodyImageWithHistory(
 
     var value by remember { mutableFloatStateOf(0f) }
     var savedIndex by remember { mutableIntStateOf(0) }
-    Image(
-      bitmap = curImageBitmap,
-      contentDescription = null,
-      modifier =
-        Modifier.height(imageHeight.dp).width(imageWidth.dp).pointerInput(Unit) {
-          detectHorizontalDragGestures(
-            onDragStart = {
-              value = 0f
-              savedIndex = imageHistoryCurIndex.intValue
-            }
-          ) { _, dragAmount ->
-            value += (dragAmount / 20f) // Adjust sensitivity here
-            imageHistoryCurIndex.intValue = (savedIndex + value).toInt()
-            if (imageHistoryCurIndex.intValue < 0) {
-              imageHistoryCurIndex.intValue = 0
-            } else if (imageHistoryCurIndex.intValue > message.bitmaps.size - 1) {
-              imageHistoryCurIndex.intValue = message.bitmaps.size - 1
-            }
+    val maxPreviewPx = with(LocalDensity.current) { 200.dp.roundToPx() }.coerceAtLeast(1)
+    ThumbnailImage(
+      bitmap = curImage,
+      maxDimensionPx = maxPreviewPx,
+      contentDescription = "Generated image history preview",
+      modifier = Modifier.height(imageHeight.dp).width(imageWidth.dp).pointerInput(Unit) {
+        detectHorizontalDragGestures(
+          onDragStart = {
+            value = 0f
+            savedIndex = imageHistoryCurIndex.intValue
           }
-        },
+        ) { _, dragAmount ->
+          value += (dragAmount / 20f)
+          imageHistoryCurIndex.intValue = (savedIndex + value).toInt()
+          if (imageHistoryCurIndex.intValue < 0) {
+            imageHistoryCurIndex.intValue = 0
+          } else if (imageHistoryCurIndex.intValue > message.bitmaps.size - 1) {
+            imageHistoryCurIndex.intValue = message.bitmaps.size - 1
+          }
+        }
+      },
       contentScale = ContentScale.Fit,
     )
   }
