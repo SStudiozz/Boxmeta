@@ -202,6 +202,7 @@ object MobileMoEModelHelper : LlmModelHelper {
                         },
                         sessionId = extraContext?.get("kv_cache_session_id"),
                         historyJson = extraContext?.get("kv_cache_history"),
+                        sessionSystemInstruction = extraContext?.get("kv_cache_system_prompt"),
                     )
                 }
                 if (firstPass == MobileMoEGenerationOutcome.TOKEN_LIMIT_REACHED) {

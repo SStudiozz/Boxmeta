@@ -10,13 +10,14 @@ import com.google.gson.JsonParser
  * a fresh native Conversation. The encrypted chat DB remains the source of truth.
  */
 internal object SavedConversationContext {
-  fun systemInstruction(historyJson: String?): Contents? {
+  fun systemInstruction(historyJson: String?, fallbackPrompt: String? = null): Contents? {
     if (historyJson.isNullOrBlank()) return null
     val history = runCatching { JsonParser.parseString(historyJson).asJsonArray }.getOrNull()
       ?: return null
-    val value = history.firstOrNull { item ->
+    val savedValue = history.firstOrNull { item ->
       item.isJsonObject && item.asJsonObject.get("role")?.asString == "system"
     }?.asJsonObject?.get("content")?.asString?.trim().orEmpty()
+    val value = savedValue.ifBlank { fallbackPrompt.orEmpty().trim() }
     return value.takeIf { it.isNotBlank() }?.let { Contents.of(Content.Text(it)) }
   }
 

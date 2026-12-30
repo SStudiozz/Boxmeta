@@ -323,6 +323,7 @@ object LlmChatModelHelper : LlmModelHelper {
 
     val sessionId = extraContext?.get("kv_cache_session_id")?.takeIf { it.isNotBlank() }
     val historyJson = extraContext?.get("kv_cache_history")
+    val sessionSystemPrompt = extraContext?.get("kv_cache_system_prompt")
     var replayingSavedHistory = false
     val conversation = try {
       synchronized(instance.sessionLock) {
@@ -330,7 +331,10 @@ object LlmChatModelHelper : LlmModelHelper {
           instance.activeSessionId != sessionId
         if (isNewSession) {
           val restoredConfig = instance.conversationConfig.copy(
-            systemInstruction = SavedConversationContext.systemInstruction(historyJson)
+            systemInstruction = SavedConversationContext.systemInstruction(
+              historyJson,
+              sessionSystemPrompt,
+            )
           )
           val replacement = synchronized(conversationCreationLock) {
             ExperimentalFlags.enableConversationConstrainedDecoding =

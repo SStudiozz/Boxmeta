@@ -27,6 +27,16 @@ class SavedConversationContextTest {
   }
 
   @Test
+  fun usesCurrentSystemPromptWhenSavedTranscriptHasNoSystemEntry() {
+    val history = """[{"role":"user","content":"Hello"}]"""
+    assertEquals(
+      "Keep answers compact.",
+      SavedConversationContext.systemInstruction(history, "Keep answers compact.")
+        ?.contents?.filterIsInstance<Content.Text>()?.first()?.text,
+    )
+  }
+
+  @Test
   fun emptyOrInvalidHistoryLeavesCurrentInputUnchanged() {
     assertEquals("Hello", SavedConversationContext.buildPrompt("[]", "Hello"))
     assertEquals("Hello", SavedConversationContext.buildPrompt("not-json", "Hello"))

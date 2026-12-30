@@ -440,6 +440,7 @@ open class LlmChatViewModelBase() : ChatViewModel() {
         if (!cacheSessionId.isNullOrBlank()) {
           extraContext["kv_cache_session_id"] = cacheSessionId
           extraContext["kv_cache_history"] = cacheHistoryJson
+          extraContext["kv_cache_system_prompt"] = _currentSystemPrompt.value
         }
 
         model.runtimeHelper.runInference(

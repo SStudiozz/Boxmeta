@@ -39,6 +39,7 @@ internal class MobileMoEEngine(
         onToken: (String) -> Unit,
         sessionId: String? = null,
         historyJson: String? = null,
+        sessionSystemInstruction: String? = null,
     ): MobileMoEGenerationOutcome {
         val currentHandle = handle
         check(currentHandle != 0L) { "MobileMoE model is closed" }
@@ -49,6 +50,8 @@ internal class MobileMoEEngine(
         if (restoreSession) {
             if (sessionInitialized) bridge.nativeReset(currentHandle)
             firstTurn = true
+            // Empty is meaningful: it clears a previous chat's system prompt.
+            if (sessionSystemInstruction != null) systemPrompt = sessionSystemInstruction
         }
         val prompt = if (restoreSession && !historyJson.isNullOrBlank()) {
             MobileMoEChatPrompt.forSavedConversation(historyJson, input, systemPrompt)
