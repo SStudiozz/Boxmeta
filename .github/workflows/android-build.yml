@@ -11,6 +11,7 @@ on:
   pull_request:
     paths:
       - "Android/src/**"
+      - "scripts/**"
       - ".github/workflows/android-build.yml"
   workflow_dispatch:
 
