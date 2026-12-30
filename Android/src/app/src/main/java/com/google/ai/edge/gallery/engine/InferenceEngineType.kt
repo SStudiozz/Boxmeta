@@ -7,7 +7,8 @@ package com.google.ai.edge.gallery.engine
  */
 enum class InferenceEngineType {
     LITE_RT,
-    LLAMA_CPP;
+    LLAMA_CPP,
+    MOBILE_MOE;
 
     companion object {
         /**
@@ -15,6 +16,7 @@ enum class InferenceEngineType {
          */
         fun fromModelPath(path: String): InferenceEngineType {
             return when {
+                path.endsWith(".pte", ignoreCase = true) -> MOBILE_MOE
                 path.endsWith(".gguf", ignoreCase = true) -> LLAMA_CPP
                 path.endsWith(".tflite", ignoreCase = true) -> LITE_RT
                 path.endsWith(".bin", ignoreCase = true) -> LITE_RT
@@ -28,5 +30,6 @@ enum class InferenceEngineType {
         get() = when (this) {
             LITE_RT -> "LiteRT"
             LLAMA_CPP -> "llama.cpp"
+            MOBILE_MOE -> "ExecuTorch MobileMoE"
         }
 }
