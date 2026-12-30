@@ -1,22 +1,29 @@
 #include "LLMInference.h"
 #include <jni.h>
+#include <string>
+#include <utility>
+#include <vector>
 
 extern "C" JNIEXPORT jlong JNICALL
 Java_com_jegly_offlineLLM_smollm_SmolLM_loadModel(JNIEnv* env, jobject thiz, jstring modelPath, jfloat minP,
                                             jfloat temperature, jfloat topP, jint topK, jfloat repeatPenalty,
                                             jboolean storeChats, jlong contextSize, jint maxBatchSize,
-                                            jstring chatTemplate, jint nThreads, jboolean useMmap, jboolean useMlock) {
+                                            jstring chatTemplate, jint nThreads, jboolean useMmap, jboolean useMlock,
+                                            jstring cacheDirectory) {
     jboolean    isCopy           = true;
     const char* modelPathCstr    = env->GetStringUTFChars(modelPath, &isCopy);
     auto*       llmInference     = new LLMInference();
     const char* chatTemplateCstr = env->GetStringUTFChars(chatTemplate, &isCopy);
+    const char* cacheDirectoryCstr = env->GetStringUTFChars(cacheDirectory, &isCopy);
 
     try {
         llmInference->loadModel(modelPathCstr, minP, temperature, topP, topK, repeatPenalty,
-                                storeChats, contextSize, maxBatchSize, chatTemplateCstr, nThreads, useMmap, useMlock);
+                                storeChats, contextSize, maxBatchSize, chatTemplateCstr, nThreads, useMmap, useMlock,
+                                cacheDirectoryCstr);
     } catch (std::exception& error) {
         env->ReleaseStringUTFChars(modelPath, modelPathCstr);
         env->ReleaseStringUTFChars(chatTemplate, chatTemplateCstr);
+        env->ReleaseStringUTFChars(cacheDirectory, cacheDirectoryCstr);
         delete llmInference;
         env->ThrowNew(env->FindClass("java/lang/IllegalStateException"), error.what());
         return 0;
@@ -24,6 +31,7 @@ Java_com_jegly_offlineLLM_smollm_SmolLM_loadModel(JNIEnv* env, jobject thiz, jst
 
     env->ReleaseStringUTFChars(modelPath, modelPathCstr);
     env->ReleaseStringUTFChars(chatTemplate, chatTemplateCstr);
+    env->ReleaseStringUTFChars(cacheDirectory, cacheDirectoryCstr);
     return reinterpret_cast<jlong>(llmInference);
 }
 
@@ -37,6 +45,48 @@ Java_com_jegly_offlineLLM_smollm_SmolLM_addChatMessage(JNIEnv* env, jobject thiz
     llmInference->addChatMessage(messageCstr, roleCstr);
     env->ReleaseStringUTFChars(message, messageCstr);
     env->ReleaseStringUTFChars(role, roleCstr);
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_jegly_offlineLLM_smollm_SmolLM_setConversationState(
+        JNIEnv* env, jobject, jlong modelPtr, jstring sessionId,
+        jobjectArray roles, jobjectArray contents) {
+    auto* llmInference = reinterpret_cast<LLMInference*>(modelPtr);
+    if (llmInference == nullptr) {
+        env->ThrowNew(env->FindClass("java/lang/IllegalStateException"), "Model is not loaded");
+        return;
+    }
+    const jsize roleCount = roles == nullptr ? 0 : env->GetArrayLength(roles);
+    const jsize contentCount = contents == nullptr ? 0 : env->GetArrayLength(contents);
+    if (roleCount != contentCount) {
+        env->ThrowNew(env->FindClass("java/lang/IllegalArgumentException"), "Chat history arrays must have equal lengths");
+        return;
+    }
+
+    jboolean isCopy = JNI_FALSE;
+    const char* sessionIdChars = sessionId == nullptr ? nullptr : env->GetStringUTFChars(sessionId, &isCopy);
+    std::vector<std::pair<std::string, std::string>> messages;
+    messages.reserve(static_cast<size_t>(roleCount));
+    for (jsize i = 0; i < roleCount; ++i) {
+        auto role = static_cast<jstring>(env->GetObjectArrayElement(roles, i));
+        auto content = static_cast<jstring>(env->GetObjectArrayElement(contents, i));
+        const char* roleChars = role == nullptr ? "" : env->GetStringUTFChars(role, &isCopy);
+        const char* contentChars = content == nullptr ? "" : env->GetStringUTFChars(content, &isCopy);
+        messages.emplace_back(roleChars == nullptr ? "" : roleChars,
+                              contentChars == nullptr ? "" : contentChars);
+        if (role != nullptr && roleChars != nullptr) env->ReleaseStringUTFChars(role, roleChars);
+        if (content != nullptr && contentChars != nullptr) env->ReleaseStringUTFChars(content, contentChars);
+        if (role != nullptr) env->DeleteLocalRef(role);
+        if (content != nullptr) env->DeleteLocalRef(content);
+    }
+    try {
+        llmInference->setConversationState(sessionIdChars, messages);
+    } catch (const std::exception& error) {
+        if (sessionId != nullptr && sessionIdChars != nullptr) env->ReleaseStringUTFChars(sessionId, sessionIdChars);
+        env->ThrowNew(env->FindClass("java/lang/IllegalStateException"), error.what());
+        return;
+    }
+    if (sessionId != nullptr && sessionIdChars != nullptr) env->ReleaseStringUTFChars(sessionId, sessionIdChars);
 }
 
 extern "C" JNIEXPORT jfloat JNICALL

@@ -5,14 +5,18 @@
 #include "common.h"
 #include "ggml.h"
 #include <string>
+#include <utility>
 #include <vector>
 
 class LLMInference {
 public:
     void loadModel(const char *model_path, float minP, float temperature, float topP, int topK,
                    float repeatPenalty, bool storeChats, long contextSize, int maxBatchSize,
-                   const char *chatTemplate, int nThreads, bool useMmap, bool useMlock);
+                   const char *chatTemplate, int nThreads, bool useMmap, bool useMlock,
+                   const char *cacheDirectory);
     void addChatMessage(const char *message, const char *role);
+    void setConversationState(const char *sessionId,
+                              const std::vector<std::pair<std::string, std::string>> &messages);
     float getResponseGenerationTime() const;
     int getContextSizeUsed() const;
     void startCompletion(const char *query);
@@ -31,6 +35,7 @@ private:
     std::vector<llama_chat_message> _messages;
     std::vector<char> _formattedMessages;
     std::vector<llama_token> _promptTokens;
+    std::vector<llama_token> _kvTokens;
     std::string _response;
     std::string _cacheResponseTokens;
     const char *_chatTemplate = nullptr;
@@ -45,6 +50,12 @@ private:
     llama_pos _nextTokenPosition = 0;
     bool _promptPrefillComplete = false;
     bool _contextLimitReached = false;
+    std::string _cacheDirectory;
+    std::string _cacheFilePath;
+    std::string _cacheIdentity;
+    bool loadPersistentCache();
+    void savePersistentCache();
+    void prunePersistentCache();
 
     llama_batch g_batch;
 

@@ -6,6 +6,13 @@
 #include <sstream>
 #include <cmath>
 #include <algorithm>
+#include <cctype>
+#include <cstdio>
+#include <dirent.h>
+#include <fstream>
+#include <iterator>
+#include <sstream>
+#include <sys/stat.h>
 
 #include <cstdint>
 
@@ -16,7 +23,8 @@
 void
 LLMInference::loadModel(const char *model_path, float minP, float temperature, float topP, int topK,
                         float repeatPenalty, bool storeChats, long contextSize, int maxBatchSize,
-                        const char *chatTemplate, int nThreads, bool useMmap, bool useMlock) {
+                        const char *chatTemplate, int nThreads, bool useMmap, bool useMlock,
+                        const char *cacheDirectory) {
     LOGi("loading model with"
          "\n\tmodel_path = %s"
          "\n\tminP = %f"
@@ -108,6 +116,22 @@ LLMInference::loadModel(const char *model_path, float minP, float temperature, f
     }
 
     this->_storeChats = storeChats;
+
+    // Persistent snapshots are stored in app-private no-backup storage.
+    _cacheDirectory = cacheDirectory == nullptr ? "" : cacheDirectory;
+    if (!_cacheDirectory.empty() && _storeChats) {
+        mkdir(_cacheDirectory.c_str(), 0700);
+        struct stat modelStat{};
+        if (stat(model_path, &modelStat) == 0) {
+            std::ostringstream identity;
+            identity << "box-llama-kv-v1|" << model_path << '|'
+                     << modelStat.st_size << '|' << modelStat.st_mtime << '|'
+                     << llama_n_ctx(_ctx) << '|' << _nBatch << '|' << nThreads << '|'
+                     << (_chatTemplate == nullptr ? "" : _chatTemplate) << '|'
+                     << _assistantRole;
+            _cacheIdentity = identity.str();
+        }
+    }
 }
 
 void
@@ -117,6 +141,31 @@ LLMInference::addChatMessage(const char *message, const char *role) {
         actualRole = _assistantRole.c_str();
     }
     _messages.push_back({strdup(actualRole), strdup(message)});
+}
+
+void
+LLMInference::setConversationState(
+        const char *sessionId,
+        const std::vector<std::pair<std::string, std::string>> &messages) {
+    for (llama_chat_message &message : _messages) {
+        free(const_cast<char *>(message.role));
+        free(const_cast<char *>(message.content));
+    }
+    _messages.clear();
+
+    std::string safeId;
+    if (sessionId != nullptr) {
+        for (unsigned char c : std::string(sessionId)) {
+            if (safeId.size() >= 128) break;
+            safeId.push_back((std::isalnum(c) || c == '-' || c == '_') ? c : '_');
+        }
+    }
+    _cacheFilePath = (_cacheDirectory.empty() || safeId.empty())
+        ? "" : _cacheDirectory + "/" + safeId + ".state";
+
+    for (const auto &message : messages) {
+        addChatMessage(message.second.c_str(), message.first.c_str());
+    }
 }
 
 float
@@ -193,14 +242,18 @@ LLMInference::startCompletion(const char *query) {
         throw std::runtime_error("Prompt produced no tokens");
     }
 
-    // The formatted prompt contains the complete retained chat history. Clear
-    // the previous KV state before prefill so that history is not appended twice.
-    // Prompt chunks then occupy contiguous positions starting at zero.
-    llama_memory_clear(llama_get_memory(_ctx), false);
-    _promptStartPosition = 0;
-    _nextTokenPosition =
-        _promptStartPosition + static_cast<llama_pos>(_promptTokens.size());
-    _promptPrefillComplete = false;
+    // Restore a compatible KV snapshot and reuse its longest exact prompt prefix.
+    const bool restored = loadPersistentCache();
+    if (!restored) {
+        llama_memory_clear(llama_get_memory(_ctx), false);
+        _kvTokens.clear();
+        _promptStartPosition = 0;
+    } else {
+        _promptStartPosition = static_cast<llama_pos>(_kvTokens.size());
+    }
+    _nextTokenPosition = static_cast<llama_pos>(_promptTokens.size());
+    _promptPrefillComplete = restored &&
+        _promptStartPosition == static_cast<llama_pos>(_promptTokens.size());
     _contextLimitReached = false;
     common_batch_clear(*_batch);
 }
@@ -235,6 +288,117 @@ LLMInference::_isValidUtf8(const char *response) {
     return true;
 }
 
+bool
+LLMInference::loadPersistentCache() {
+    if (_cacheFilePath.empty() || _cacheIdentity.empty()) return false;
+    const std::string metaPath = _cacheFilePath + ".meta";
+    std::ifstream meta(metaPath, std::ios::binary);
+    const std::string storedIdentity((std::istreambuf_iterator<char>(meta)),
+                                     std::istreambuf_iterator<char>());
+    if (!meta || storedIdentity != _cacheIdentity) {
+        std::remove(_cacheFilePath.c_str());
+        std::remove(metaPath.c_str());
+        return false;
+    }
+
+    std::vector<llama_token> cachedTokens(llama_n_ctx(_ctx));
+    size_t tokenCount = 0;
+    if (!llama_state_load_file(_ctx, _cacheFilePath.c_str(), cachedTokens.data(),
+                               cachedTokens.size(), &tokenCount) ||
+        tokenCount == 0 || tokenCount > _promptTokens.size()) {
+        llama_memory_clear(llama_get_memory(_ctx), false);
+        std::remove(_cacheFilePath.c_str());
+        std::remove(metaPath.c_str());
+        return false;
+    }
+    if (!std::equal(cachedTokens.begin(), cachedTokens.begin() + tokenCount,
+                    _promptTokens.begin())) {
+        llama_memory_clear(llama_get_memory(_ctx), false);
+        std::remove(_cacheFilePath.c_str());
+        std::remove(metaPath.c_str());
+        return false;
+    }
+
+    cachedTokens.resize(tokenCount);
+    _kvTokens = std::move(cachedTokens);
+    _nCtxUsed = static_cast<int>(tokenCount);
+    LOGi("restored persistent KV prefix: %zu tokens", tokenCount);
+    return true;
+}
+
+void
+LLMInference::savePersistentCache() {
+    if (_cacheFilePath.empty() || _cacheIdentity.empty() || _kvTokens.empty()) return;
+    const std::string tempPath = _cacheFilePath + ".tmp";
+    const std::string metaPath = _cacheFilePath + ".meta";
+    const std::string metaTempPath = metaPath + ".tmp";
+    std::remove(tempPath.c_str());
+    std::remove(metaTempPath.c_str());
+
+    if (!llama_state_save_file(_ctx, tempPath.c_str(), _kvTokens.data(), _kvTokens.size())) {
+        LOGe("failed to save persistent KV state");
+        std::remove(tempPath.c_str());
+        return;
+    }
+    {
+        std::ofstream meta(metaTempPath, std::ios::binary | std::ios::trunc);
+        meta.write(_cacheIdentity.data(), static_cast<std::streamsize>(_cacheIdentity.size()));
+        if (!meta.good()) {
+            std::remove(tempPath.c_str());
+            std::remove(metaTempPath.c_str());
+            return;
+        }
+    }
+    if (std::rename(tempPath.c_str(), _cacheFilePath.c_str()) != 0 ||
+        std::rename(metaTempPath.c_str(), metaPath.c_str()) != 0) {
+        LOGe("failed to publish persistent KV state");
+        std::remove(tempPath.c_str());
+        std::remove(metaTempPath.c_str());
+        std::remove(_cacheFilePath.c_str());
+        std::remove(metaPath.c_str());
+        return;
+    }
+    prunePersistentCache();
+}
+
+void
+LLMInference::prunePersistentCache() {
+    if (_cacheDirectory.empty()) return;
+    constexpr off_t MAX_CACHE_BYTES = 512LL * 1024LL * 1024LL;
+    struct CacheEntry { std::string path; off_t size; time_t modified; };
+    std::vector<CacheEntry> entries;
+    off_t total = 0;
+    DIR *directory = opendir(_cacheDirectory.c_str());
+    if (directory == nullptr) return;
+    struct dirent *entry;
+    while ((entry = readdir(directory)) != nullptr) {
+        const std::string name(entry->d_name);
+        if (name.size() < 6 || name.substr(name.size() - 6) != ".state") continue;
+        const std::string path = _cacheDirectory + "/" + name;
+        struct stat info{};
+        if (stat(path.c_str(), &info) != 0 || !S_ISREG(info.st_mode)) continue;
+        entries.push_back({path, info.st_size, info.st_mtime});
+        total += info.st_size;
+    }
+    closedir(directory);
+    if (total <= MAX_CACHE_BYTES) return;
+    std::sort(entries.begin(), entries.end(), [](const CacheEntry &a, const CacheEntry &b) {
+        return a.modified < b.modified;
+    });
+    for (const auto &item : entries) {
+        if (total <= MAX_CACHE_BYTES) break;
+        if (item.path == _cacheFilePath) continue;
+        std::remove(item.path.c_str());
+        std::remove((item.path + ".meta").c_str());
+        total -= item.size;
+    }
+    struct stat current{};
+    if (stat(_cacheFilePath.c_str(), &current) == 0 && current.st_size > MAX_CACHE_BYTES) {
+        std::remove(_cacheFilePath.c_str());
+        std::remove((_cacheFilePath + ".meta").c_str());
+    }
+}
+
 std::string
 LLMInference::completionLoop() {
     const uint32_t contextSize = llama_n_ctx(_ctx);
@@ -248,14 +412,12 @@ LLMInference::completionLoop() {
 
     const auto start = ggml_time_us();
     if (!_promptPrefillComplete) {
-        if (_promptStartPosition < 0 ||
-            static_cast<uint64_t>(_promptStartPosition) + _promptTokens.size() > contextSize) {
+        if (_promptStartPosition < 0 || _promptTokens.size() > contextSize) {
             throw std::runtime_error("context size reached before prompt prefill");
         }
 
-        // llama_decode accepts at most n_batch tokens. Explicit positions keep
-        // chunk boundaries contiguous, and only the final prompt token requests logits.
-        size_t offset = 0;
+        // Reuse the restored prefix and prefill only the missing suffix.
+        size_t offset = static_cast<size_t>(_promptStartPosition);
         while (offset < _promptTokens.size()) {
             common_batch_clear(*_batch);
             const size_t chunkSize = std::min<size_t>(
@@ -265,7 +427,7 @@ LLMInference::completionLoop() {
                 common_batch_add(
                     *_batch,
                     _promptTokens[promptIndex],
-                    _promptStartPosition + static_cast<llama_pos>(promptIndex),
+                    static_cast<llama_pos>(promptIndex),
                     {0},
                     promptIndex + 1 == _promptTokens.size());
             }
@@ -274,16 +436,23 @@ LLMInference::completionLoop() {
             }
             offset += chunkSize;
         }
+        _kvTokens.insert(_kvTokens.end(),
+                         _promptTokens.begin() + _promptStartPosition,
+                         _promptTokens.end());
         _promptPrefillComplete = true;
         _nCtxUsed = llama_memory_seq_pos_max(llama_get_memory(_ctx), 0) + 1;
     } else {
-        if (_batch->n_tokens == 0) {
+        // A restored full-context state includes logits. Decode only when a token is queued.
+        if (_batch->n_tokens > 0) {
+            const llama_token decodedToken = _batch->token[0];
+            if (llama_decode(_ctx, *_batch) < 0) {
+                throw std::runtime_error("llama_decode() failed during token generation");
+            }
+            _kvTokens.push_back(decodedToken);
+            _nCtxUsed = llama_memory_seq_pos_max(llama_get_memory(_ctx), 0) + 1;
+        } else if (_kvTokens.empty()) {
             throw std::runtime_error("No token available for decode");
         }
-        if (llama_decode(_ctx, *_batch) < 0) {
-            throw std::runtime_error("llama_decode() failed during token generation");
-        }
-        _nCtxUsed = llama_memory_seq_pos_max(llama_get_memory(_ctx), 0) + 1;
     }
 
     _currToken = llama_sampler_sample(_sampler, _ctx, -1);
@@ -344,6 +513,7 @@ LLMInference::stopCompletion() {
     }
     _response.clear();
     _cacheResponseTokens.clear();
+    if (_storeChats) savePersistentCache();
 }
 
 LLMInference::~LLMInference() {
