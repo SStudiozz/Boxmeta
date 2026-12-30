@@ -32,7 +32,7 @@ Status: source cleanup committed; build/device verification still required. The 
 ## Phase 3 — inference memory optimization (medium)
 
 1. Separate llama.cpp context length from batch size (implemented: context remains unchanged).
-2. Expose a per-imported-GGUF maximum prompt batch setting (32–2048, default 512); the model configuration slider is wired through Kotlin, JNI and llama.cpp.
+2. Expose a per-imported-GGUF maximum prompt batch setting (32–4096, default 512); the model configuration slider is wired through Kotlin, JNI and llama.cpp.
 3. Keep batch-size validation in the existing C++ inference boundary; no Rust dependency or Rust build step is required.
 4. Preserve GGUF mmap; do not enable mlock by default.
 5. Instrument actual PSS and generation throughput across context sizes.
@@ -106,4 +106,4 @@ Status: source cleanup committed; build/device verification still required. The 
 
 ## Current implementation boundary
 
-This phase removes Whisper and the unused Qualcomm/Google Tensor payloads, and adds a configurable batch-size control for imported GGUF models. The setting is bounded in C++ and flows through the Kotlin/JNI interface. No Rust component or Rust build step is required. No MobileMoE engine, sandbox runtime, supervisor, terminal, browser worker, artifact manager or Context Manager is claimed as implemented.
+This phase removes Whisper and the unused Qualcomm/Google Tensor payloads, and adds a configurable batch-size control for imported GGUF models. The setting is bounded in C++ and flows through the Kotlin/JNI interface; prompt prefill is decoded in chunks no larger than the configured batch. No Rust component or Rust build step is required. No MobileMoE engine, sandbox runtime, supervisor, terminal, browser worker, artifact manager or Context Manager is claimed as implemented.
