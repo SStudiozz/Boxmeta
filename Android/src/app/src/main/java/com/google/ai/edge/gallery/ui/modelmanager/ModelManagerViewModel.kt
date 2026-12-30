@@ -1272,6 +1272,9 @@ constructor(
           supportThinking = llmSupportThinking,
         )
         .toMutableList()
+    if (info.fileName.endsWith(".pte", ignoreCase = true)) {
+      configs.removeAll { it.key == ConfigKeys.TOPK || it.key == ConfigKeys.TOPP }
+    }
     // Only imported GGUF models use this llama.cpp-specific tuning option.
     if (info.fileName.endsWith(".gguf", ignoreCase = true)) {
       configs.add(
