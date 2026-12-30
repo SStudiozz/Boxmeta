@@ -21,18 +21,23 @@ internal class MobileMoEEngine(
         maxNewTokens: Int,
         temperature: Float,
         onToken: (String) -> Unit,
-    ) {
+    ): Boolean {
         check(handle != 0L) { "MobileMoE model is closed" }
         val prompt = MobileMoEChatPrompt.forUserMessage(input, firstTurn)
-        val completed = bridge.nativeGenerate(
+        val status = bridge.nativeGenerate(
             handle,
             prompt,
             maxNewTokens,
             temperature,
             MobileMoEBridge.TokenCallback(onToken),
         )
-        check(completed) { "MobileMoE generation was interrupted" }
+        check(status >= 0) { "MobileMoE generation failed" }
+        if (status == 1) {
+            firstTurn = true
+            return false
+        }
         firstTurn = false
+        return true
     }
 
     fun stop() {
