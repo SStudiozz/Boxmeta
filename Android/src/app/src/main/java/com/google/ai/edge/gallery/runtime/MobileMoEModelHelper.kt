@@ -123,11 +123,11 @@ object MobileMoEModelHelper : LlmModelHelper {
                 ).coerceIn(1, 4096)
                 val temperature = model.getFloatConfigValue(
                     ConfigKeys.TEMPERATURE, DEFAULT_TEMPERATURE
-                ).coerceIn(0f, 2f)
+                ).coerceIn(0f, 1f)
 
                 withContext(Dispatchers.IO) {
                     engine.generate(input, maxTokens, temperature) { piece ->
-                        resultListener(piece, false, null)
+                        resultListener(piece.replace("<|eot|>", ""), false, null)
                     }
                 }
                 resultListener("", true, null)
