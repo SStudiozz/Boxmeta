@@ -1,5 +1,6 @@
 package com.google.ai.edge.gallery.ui.llmchat
 
+import com.google.ai.edge.litertlm.Content
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -14,10 +15,14 @@ class SavedConversationContextTest {
     assertEquals(
       "The following is the prior conversation context, in chronological order. " +
         "Use it as conversation history; do not answer it again.\n\n" +
-        "Saved system instructions:\nPreserve exact identifiers.\n\n" +
         "User: Which build?\n\nAssistant: ORCHID-47" +
         "\n\nCurrent user message:\nContinue.",
       SavedConversationContext.buildPrompt(history, "Continue."),
+    )
+    assertEquals(
+      "Preserve exact identifiers.",
+      SavedConversationContext.systemInstruction(history)
+        ?.contents?.filterIsInstance<Content.Text>()?.first()?.text,
     )
   }
 

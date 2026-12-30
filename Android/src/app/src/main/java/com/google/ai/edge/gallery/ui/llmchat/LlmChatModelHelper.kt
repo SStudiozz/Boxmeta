@@ -225,24 +225,26 @@ object LlmChatModelHelper : LlmModelHelper {
         }
       }
 
-      // Swap only after replacement is ready; a failed reset keeps the active conversation usable.
-      val previous = instance.conversation
-      instance.conversation = replacement
-      instance.conversationConfig = ConversationConfig(
-        samplerConfig =
-          if (accelerator == Accelerator.NPU.label) null else SamplerConfig(
-            topK = topK,
-            topP = topP.toDouble(),
-            temperature = temperature.toDouble(),
-          ),
-        systemInstruction = systemInstruction,
-        tools = tools,
-      )
-      instance.enableConversationConstrainedDecoding = enableConversationConstrainedDecoding
-      instance.activeSessionId = null
-      instance.sessionInitialized = false
-      instance.lastCumulativeDecodeTokens.set(0L)
-      runCatching { previous.close() }
+      // Swap under the same lock used by inference/session restoration and cleanup.
+      synchronized(instance.sessionLock) {
+        val previous = instance.conversation
+        instance.conversation = replacement
+        instance.conversationConfig = ConversationConfig(
+          samplerConfig =
+            if (accelerator == Accelerator.NPU.label) null else SamplerConfig(
+              topK = topK,
+              topP = topP.toDouble(),
+              temperature = temperature.toDouble(),
+            ),
+          systemInstruction = systemInstruction,
+          tools = tools,
+        )
+        instance.enableConversationConstrainedDecoding = enableConversationConstrainedDecoding
+        instance.activeSessionId = null
+        instance.sessionInitialized = false
+        instance.lastCumulativeDecodeTokens.set(0L)
+        runCatching { previous.close() }
+      }
       Log.d(TAG, "Resetting done")
     } catch (e: Exception) {
       Log.e(TAG, "Failed to reset conversation; preserving the active instance", e)

@@ -32,7 +32,7 @@ internal object SavedConversationContext {
       val content = message.get("content")?.asString?.trim().orEmpty()
       if (content.isEmpty()) return@forEach
       when (role) {
-        "system" -> lines.add("Saved system instructions:\n$content")
+        // System instructions are installed as the native ConversationConfig preface.
         "user" -> lines.add("User: $content")
         "assistant" -> lines.add("Assistant: $content")
         "tool" -> lines.add("Tool result: $content")
