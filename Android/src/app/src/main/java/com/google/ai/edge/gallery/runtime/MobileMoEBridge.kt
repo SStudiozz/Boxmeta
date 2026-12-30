@@ -23,7 +23,7 @@ internal class MobileMoEBridge {
         maxNewTokens: Int,
         temperature: Float,
         callback: TokenCallback,
-    ): Boolean
+    ): Int
 
     external fun nativeStop(handle: Long)
     external fun nativeReset(handle: Long)
