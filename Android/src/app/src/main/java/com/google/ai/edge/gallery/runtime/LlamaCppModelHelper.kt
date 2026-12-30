@@ -41,6 +41,9 @@ object LlamaCppModelHelper : LlmModelHelper {
         val temperature = model.getFloatConfigValue(
             key = ConfigKeys.TEMPERATURE, defaultValue = DEFAULT_TEMPERATURE
         )
+        val maxBatchSize = model.getIntConfigValue(
+            key = ConfigKeys.MAX_BATCH_SIZE, defaultValue = 512
+        ).coerceIn(32, 2048)
 
         val modelPath = model.getPath(context = context)
         Log.d(TAG, "Initializing llama.cpp engine for: $modelPath")
@@ -52,6 +55,7 @@ object LlamaCppModelHelper : LlmModelHelper {
             temperature = temperature,
             topP = topP,
             topK = topK,
+            maxBatchSize = maxBatchSize,
             numThreads = Runtime.getRuntime().availableProcessors().coerceAtMost(8),
         )
 
