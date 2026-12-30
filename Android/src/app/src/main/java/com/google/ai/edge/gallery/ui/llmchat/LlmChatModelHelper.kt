@@ -334,7 +334,9 @@ object LlmChatModelHelper : LlmModelHelper {
             systemInstruction = SavedConversationContext.systemInstruction(
               historyJson,
               sessionSystemPrompt,
-            )
+            ),
+            initialMessages = SavedConversationContext.initialMessages(historyJson),
+            prefillPrefaceOnInit = !historyJson.isNullOrBlank(),
           )
           val replacement = synchronized(conversationCreationLock) {
             ExperimentalFlags.enableConversationConstrainedDecoding =
@@ -351,8 +353,7 @@ object LlmChatModelHelper : LlmModelHelper {
           instance.activeSessionId = sessionId
           instance.sessionInitialized = true
           instance.lastCumulativeDecodeTokens.set(0L)
-          replayingSavedHistory = !historyJson.isNullOrBlank() &&
-            SavedConversationContext.buildPrompt(historyJson, input) != input
+          replayingSavedHistory = false
           runCatching { previous.cancelProcess() }
           runCatching { previous.close() }
         }
@@ -363,11 +364,7 @@ object LlmChatModelHelper : LlmModelHelper {
       finishCleanup()
       return
     }
-    val effectiveInput = if (replayingSavedHistory) {
-      SavedConversationContext.buildPrompt(historyJson, input)
-    } else {
-      input
-    }
+    val effectiveInput = input
     val maxOutputTokens = model.getIntConfigValue(
       key = ConfigKeys.MAX_TOKENS,
       defaultValue = DEFAULT_MAX_TOKEN,

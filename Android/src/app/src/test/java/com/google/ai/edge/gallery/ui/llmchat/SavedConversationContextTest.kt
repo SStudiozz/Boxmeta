@@ -1,23 +1,25 @@
 package com.google.ai.edge.gallery.ui.llmchat
 
 import com.google.ai.edge.litertlm.Content
+import com.google.ai.edge.litertlm.Role
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SavedConversationContextTest {
   @Test
-  fun restoresPriorTurnsAndAppendsCurrentInput() {
+  fun restoresSavedTurnsAsNativeUserAndModelMessagesInOrder() {
     val history = """[
       {"role":"system","content":"Preserve exact identifiers."},
       {"role":"user","content":"Which build?"},
-      {"role":"assistant","content":"ORCHID-47"}
+      {"role":"assistant","content":"ORCHID-47"},
+      {"role":"user","content":"What platform?"}
     ]"""
+    val restored = SavedConversationContext.initialMessages(history)
+    assertEquals(listOf(Role.USER, Role.MODEL, Role.USER), restored.map { it.role })
     assertEquals(
-      "The following is the prior conversation context, in chronological order. " +
-        "Use it as conversation history; do not answer it again.\n\n" +
-        "User: Which build?\n\nAssistant: ORCHID-47" +
-        "\n\nCurrent user message:\nContinue.",
-      SavedConversationContext.buildPrompt(history, "Continue."),
+      listOf("Which build?", "ORCHID-47", "What platform?"),
+      restored.map { it.toString() },
     )
     assertEquals(
       "Preserve exact identifiers.",
@@ -27,7 +29,7 @@ class SavedConversationContextTest {
   }
 
   @Test
-  fun usesCurrentSystemPromptWhenSavedTranscriptHasNoSystemEntry() {
+  fun usesCurrentSystemPromptWhenHistoryHasNoSystemInstruction() {
     val history = """[{"role":"user","content":"Hello"}]"""
     assertEquals(
       "Keep answers compact.",
@@ -37,8 +39,13 @@ class SavedConversationContextTest {
   }
 
   @Test
-  fun emptyOrInvalidHistoryLeavesCurrentInputUnchanged() {
-    assertEquals("Hello", SavedConversationContext.buildPrompt("[]", "Hello"))
-    assertEquals("Hello", SavedConversationContext.buildPrompt("not-json", "Hello"))
+  fun emptyOrInvalidHistoryProducesAnEmptyPreface() {
+    assertTrue(SavedConversationContext.initialMessages("[]").isEmpty())
+    assertTrue(SavedConversationContext.initialMessages("not-json").isEmpty())
+    assertEquals(
+      "Keep answers compact.",
+      SavedConversationContext.systemInstruction(null, "Keep answers compact.")
+        ?.contents?.filterIsInstance<Content.Text>()?.first()?.text,
+    )
   }
 }
