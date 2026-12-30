@@ -49,7 +49,10 @@ object MobileMoEModelHelper : LlmModelHelper {
                     MobileMoEEngine(modelPath, tokenizerDirectory, threads)
                 }
                 synchronized(engines) {
-                    engines.remove(model.name)?.close()
+                    engines.remove(model.name)?.let { previous ->
+                    previous.stop()
+                    previous.close()
+                }
                     engines[model.name] = engine
                 }
                 model.instance = engine
