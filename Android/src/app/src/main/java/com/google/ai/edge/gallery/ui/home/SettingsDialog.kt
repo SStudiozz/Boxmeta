@@ -129,8 +129,8 @@ fun SettingsDialog(
   val context = LocalContext.current
   var selectedRenderResolution by remember { mutableStateOf(RenderResolutionSettings.get(context)) }
   var kvCacheEnabled by remember { mutableStateOf(KvCacheManager.isEnabled(context)) }
-  var kvCacheStats by remember { mutableStateOf(KvCacheManager.getStats(context)) }
-  var kvCacheEntries by remember { mutableStateOf(KvCacheManager.getEntries(context)) }
+  var kvCacheStats by remember { mutableStateOf(KvCacheManager.Stats(0, 0L)) }
+  var kvCacheEntries by remember { mutableStateOf(emptyList<KvCacheManager.Entry>()) }
   var showClearKvCacheDialog by remember { mutableStateOf(false) }
   var clearingKvCache by remember { mutableStateOf(false) }
   val settingsScope = rememberCoroutineScope()
@@ -258,7 +258,7 @@ fun SettingsDialog(
               style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Medium),
             )
             Text(
-              "Stores reusable GGUF conversation snapshots encrypted with an Android Keystore AES-GCM key. Temporary native working copies use the app-private cache and are removed after inference.",
+              "Stores reusable GGUF conversation snapshots directly in app-private storage. You can clear individual conversations or the entire cache here.",
               style = MaterialTheme.typography.bodySmall,
               color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -284,7 +284,7 @@ fun SettingsDialog(
               )
             }
             Text(
-              "${kvCacheStats.fileCount} encrypted snapshots · ${formatKvCacheBytes(kvCacheStats.totalBytes)} used",
+              "${kvCacheStats.fileCount} snapshots · ${formatKvCacheBytes(kvCacheStats.totalBytes)} used",
               style = MaterialTheme.typography.bodyMedium,
             )
             if (kvCacheEntries.isNotEmpty()) {
@@ -297,7 +297,7 @@ fun SettingsDialog(
                 ) {
                   Column(modifier = Modifier.weight(1f)) {
                     Text(
-                      "Conversation ${entry.key.removeSuffix(".enc").substringAfter('_')}",
+                      "Conversation ${entry.key.removeSuffix(".state").substringAfter('_')}",
                       style = MaterialTheme.typography.bodySmall,
                       maxLines = 1,
                     )
@@ -656,7 +656,7 @@ fun SettingsDialog(
       title = { Text("Clear persistent KV cache?") },
       text = {
         Text(
-          "This deletes all encrypted KV snapshots and temporary cache files. Chat history and downloaded models remain untouched. Stop active GGUF generation first."
+          "This deletes all saved GGUF KV snapshots. Chat history and downloaded models remain untouched. Stop active GGUF generation first."
         )
       },
       confirmButton = {

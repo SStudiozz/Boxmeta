@@ -57,6 +57,7 @@ import com.google.ai.edge.gallery.proto.AccessTokenData
 import com.google.ai.edge.gallery.proto.ImportedModel
 import com.google.ai.edge.gallery.proto.Theme
 import com.google.ai.edge.gallery.runtime.aicore.AICoreModelHelper
+import com.google.ai.edge.gallery.runtime.CpuThreadDefaults
 import com.google.gson.Gson
 import com.google.gson.JsonSyntaxException
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -1306,18 +1307,29 @@ constructor(
       info.fileName.endsWith(".gguf", ignoreCase = true) ||
         info.fileName.endsWith(".pte", ignoreCase = true)
     ) {
-      val threadLimit = Runtime.getRuntime().availableProcessors().coerceAtLeast(1).coerceAtMost(
-        if (info.fileName.endsWith(".pte", ignoreCase = true)) 4 else 8
+      val threadLimit = Runtime.getRuntime().availableProcessors().coerceIn(
+        1, if (info.fileName.endsWith(".pte", ignoreCase = true)) 4 else 8
       )
       configs.add(
         NumberSliderConfig(
           key = ConfigKeys.CPU_THREADS,
           sliderMin = 1f,
           sliderMax = threadLimit.toFloat(),
-          defaultValue = minOf(4, threadLimit).toFloat(),
+          defaultValue = CpuThreadDefaults.performanceThreads().coerceAtMost(threadLimit).toFloat(),
           valueType = ValueType.INT,
         )
       )
+      if (info.fileName.endsWith(".gguf", ignoreCase = true)) {
+        configs.add(
+          NumberSliderConfig(
+            key = ConfigKeys.CPU_THREADS_BATCH,
+            sliderMin = 1f,
+            sliderMax = threadLimit.toFloat(),
+            defaultValue = CpuThreadDefaults.batchThreads().coerceAtMost(threadLimit).toFloat(),
+            valueType = ValueType.INT,
+          )
+        )
+      }
     }
     val model =
       Model(

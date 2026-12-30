@@ -3,7 +3,6 @@ package com.google.ai.edge.gallery.runtime
 import android.content.Context
 import android.graphics.Bitmap
 import android.util.Log
-import java.io.File
 import java.security.MessageDigest
 import org.json.JSONArray
 import com.google.ai.edge.gallery.data.ConfigKeys
@@ -30,17 +29,18 @@ object LlamaCppModelHelper : LlmModelHelper {
 
     fun clearCacheEntry(context: Context, entryKey: String): Boolean {
         val fileName = entryKey.substringAfterLast('/')
-        if (!fileName.endsWith(".enc")) return false
-        val scopedSessionId = fileName.removeSuffix(".enc")
+        if (!fileName.endsWith(".state")) return false
+        val scopedSessionId = fileName.removeSuffix(".state")
         val separator = scopedSessionId.indexOf('_')
         if (separator != 64 || separator == scopedSessionId.lastIndex) return false
         val modelKey = scopedSessionId.substring(0, separator)
+        val conversationId = scopedSessionId.substring(separator + 1)
         val matchingEngines = engines.filterKeys {
             kvCacheModelDirectoryName(it) == modelKey
         }.values
         if (matchingEngines.any { !it.canClearPersistentCache() }) return false
+        matchingEngines.forEach { it.clearPersistentCache(conversationId) }
         val deletedFromDisk = KvCacheManager.delete(context, entryKey)
-        matchingEngines.forEach { it.clearPersistentCache(scopedSessionId) }
         return deletedFromDisk || matchingEngines.isNotEmpty()
     }
 
@@ -69,16 +69,19 @@ object LlamaCppModelHelper : LlmModelHelper {
         val maxBatchSize = model.getIntConfigValue(
             key = ConfigKeys.MAX_BATCH_SIZE, defaultValue = 512
         ).coerceIn(32, 4096)
-        val availableThreads = Runtime.getRuntime().availableProcessors().coerceAtLeast(1)
+        val availableThreads = Runtime.getRuntime().availableProcessors().coerceIn(1, 8)
         val numThreads = model.getIntConfigValue(
-            key = ConfigKeys.CPU_THREADS, defaultValue = minOf(4, availableThreads)
-        ).coerceIn(1, minOf(8, availableThreads))
+            key = ConfigKeys.CPU_THREADS,
+            defaultValue = CpuThreadDefaults.performanceThreads(),
+        ).coerceIn(1, availableThreads)
+        val numThreadsBatch = model.getIntConfigValue(
+            key = ConfigKeys.CPU_THREADS_BATCH,
+            defaultValue = CpuThreadDefaults.batchThreads(),
+        ).coerceIn(1, availableThreads)
 
-        KvCacheManager.purgeLegacyPlaintext(context)
         val modelPath = model.getPath(context = context)
         val cacheEnabled = KvCacheManager.isEnabled(context)
         val modelCacheKey = kvCacheModelDirectoryName(model.name)
-        val workingCacheDirectory = File(KvCacheManager.workingDirectory(context), modelCacheKey)
         val persistentCacheDirectory = KvCacheManager.directory(context)
         Log.d(TAG, "Initializing llama.cpp engine for: $modelPath")
 
@@ -90,8 +93,8 @@ object LlamaCppModelHelper : LlmModelHelper {
             topK = topK,
             maxBatchSize = maxBatchSize,
             numThreads = numThreads,
-            cacheDirectory = if (cacheEnabled) workingCacheDirectory.absolutePath else null,
-            persistentCacheDirectory = if (cacheEnabled) persistentCacheDirectory.absolutePath else null,
+            numThreadsBatch = numThreadsBatch,
+            cacheDirectory = if (cacheEnabled) persistentCacheDirectory.absolutePath else null,
             persistentCacheNamespace = modelCacheKey,
         )
 

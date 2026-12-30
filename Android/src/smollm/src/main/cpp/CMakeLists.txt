@@ -1,8 +1,14 @@
 cmake_minimum_required(VERSION 3.22.1)
 project("smollm")
 
-# llama.cpp must be cloned at the project root as a submodule
-# git submodule add https://github.com/ggerganov/llama.cpp.git
+# llama.cpp must be cloned at the project root as a submodule.
+# KleidiAI adds runtime-dispatched ARM microkernels for quantized matrix operations.
+if(ANDROID AND ANDROID_ABI STREQUAL "arm64-v8a")
+    set(GGML_CPU_KLEIDIAI ON CACHE BOOL "Enable ARM KleidiAI kernels" FORCE)
+    set(GGML_NATIVE OFF CACHE BOOL "Disable host-native tuning for Android cross builds" FORCE)
+    set(GGML_OPENMP OFF CACHE BOOL "Use ggml native threadpool on Android" FORCE)
+    set(GGML_LLAMAFILE OFF CACHE BOOL "Disable unsupported llamafile backend on Android" FORCE)
+endif()
 add_subdirectory(../../../../llama.cpp llama.cpp)
 set(LLAMA_DIR_RELATIVE "../../../../llama.cpp")
 get_filename_component(LLAMA_DIR ${LLAMA_DIR_RELATIVE} ABSOLUTE)
@@ -67,34 +73,8 @@ function(build_library target_name)
     )
 endfunction()
 
-function(build_library_arm64 target_name cpu_flags)
-    build_library(${target_name})
-    target_compile_options(
-            ${target_name}
-            PUBLIC
-            -DGGML_USE_CPU -DGGML_USE_CPU_AARCH64 ${cpu_flags} -O3
-    )
-endfunction()
-
-function(build_library_universal target_name)
-    build_library(${target_name})
-    target_compile_options(
-            ${target_name}
-            PUBLIC
-            -DGGML_USE_CPU -O3
-    )
-endfunction()
-
-build_library_universal("smollm")
-if (${ANDROID_ABI} STREQUAL "arm64-v8a")
-    build_library_arm64("smollm_v8" "-march=armv8-a")
-    build_library_arm64("smollm_v8_2_fp16" "-march=armv8.2-a+fp16")
-    build_library_arm64("smollm_v8_2_fp16_dotprod" "-march=armv8.2-a+fp16+dotprod")
-    build_library_arm64("smollm_v8_4_fp16_dotprod" "-march=armv8.4-a+fp16+dotprod")
-    build_library_arm64("smollm_v8_4_fp16_dotprod_sve" "-march=armv8.4-a+fp16+dotprod+sve")
-    build_library_arm64("smollm_v8_4_fp16_dotprod_i8mm" "-march=armv8.4-a+fp16+dotprod+i8mm")
-    build_library_arm64("smollm_v8_4_fp16_dotprod_i8mm_sve" "-march=armv8.4-a+fp16+dotprod+i8mm+sve")
-endif()
+build_library("smollm")
+target_compile_options(smollm PRIVATE -O3)
 
 # GGUFReader library
 set(TARGET_NAME_GGUF_READER ggufreader)

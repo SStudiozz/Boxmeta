@@ -49,9 +49,9 @@ object MobileMoEModelHelper : LlmModelHelper {
                     "MobileMoE does not support tool calling; use AI Chat or Prompt Lab"
                 }
                 val systemPrompt = extractTextSystemInstruction(systemInstruction)
-                val availableThreads = Runtime.getRuntime().availableProcessors().coerceAtLeast(1)
+                val availableThreads = Runtime.getRuntime().availableProcessors().coerceIn(1, 8)
                 val configuredThreads = model.getIntConfigValue(
-                    ConfigKeys.CPU_THREADS, minOf(4, availableThreads)
+                    ConfigKeys.CPU_THREADS, CpuThreadDefaults.performanceThreads()
                 ).coerceIn(1, minOf(4, availableThreads))
                 val previous = synchronized(engines) { engines.remove(model.name) }
                 previous?.let {

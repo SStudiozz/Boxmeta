@@ -13,6 +13,7 @@
 #include <iterator>
 #include <sstream>
 #include <sys/stat.h>
+#include <utime.h>
 
 #include <cstdint>
 
@@ -23,8 +24,8 @@
 void
 LLMInference::loadModel(const char *model_path, float minP, float temperature, float topP, int topK,
                         float repeatPenalty, bool storeChats, long contextSize, int maxBatchSize,
-                        const char *chatTemplate, int nThreads, bool useMmap, bool useMlock,
-                        const char *cacheDirectory) {
+                        const char *chatTemplate, int nThreads, int nThreadsBatch,
+                        bool useMmap, bool useMlock, const char *cacheDirectory) {
     LOGi("loading model with"
          "\n\tmodel_path = %s"
          "\n\tminP = %f"
@@ -35,10 +36,11 @@ LLMInference::loadModel(const char *model_path, float minP, float temperature, f
          "\n\tstoreChats = %d"
          "\n\tcontextSize = %li"
          "\n\tnThreads = %d"
+         "\n\tnThreadsBatch = %d"
          "\n\tuseMmap = %d"
          "\n\tuseMlock = %d",
          model_path, minP, temperature, topP, topK, repeatPenalty, storeChats, contextSize,
-         nThreads, useMmap, useMlock);
+         nThreads, nThreadsBatch, useMmap, useMlock);
 
     ggml_backend_load_all();
 
@@ -60,7 +62,7 @@ LLMInference::loadModel(const char *model_path, float minP, float temperature, f
     ctx_params.n_batch = _nBatch;
     LOGi("llama batch size = %u (requested max = %d)", ctx_params.n_batch, maxBatchSize);
     ctx_params.n_threads = nThreads;
-    ctx_params.n_threads_batch = nThreads;
+    ctx_params.n_threads_batch = nThreadsBatch;
     ctx_params.no_perf = true;
     _ctx = llama_init_from_model(_model, ctx_params);
     if (!_ctx) {
@@ -386,6 +388,7 @@ LLMInference::loadPersistentCache() {
     if (_activeCacheFilePath == _cacheFilePath && !_kvTokens.empty() &&
         _kvTokens.size() <= _promptTokens.size() &&
         std::equal(_kvTokens.begin(), _kvTokens.end(), _promptTokens.begin())) {
+        utime(_cacheFilePath.c_str(), nullptr);
         LOGi("reusing in-memory KV prefix: %zu tokens", _kvTokens.size());
         return true;
     }
@@ -432,6 +435,7 @@ LLMInference::loadPersistentCache() {
     cachedTokens.resize(tokenCount);
     _kvTokens = std::move(cachedTokens);
     _nCtxUsed = static_cast<int>(tokenCount);
+    utime(_cacheFilePath.c_str(), nullptr);
     LOGi("restored persistent KV prefix: %zu tokens", tokenCount);
     return true;
 }
@@ -517,6 +521,11 @@ LLMInference::prunePersistentCache() {
         if (stat(path.c_str(), &info) != 0 || !S_ISREG(info.st_mode)) continue;
         entries.push_back({path, info.st_size, info.st_mtime});
         total += info.st_size;
+        struct stat metadataInfo{};
+        if (stat((path + ".meta").c_str(), &metadataInfo) == 0 &&
+            S_ISREG(metadataInfo.st_mode)) {
+            total += metadataInfo.st_size;
+        }
     }
     closedir(directory);
     if (total <= MAX_CACHE_BYTES) return;
@@ -527,13 +536,26 @@ LLMInference::prunePersistentCache() {
         if (total <= MAX_CACHE_BYTES) break;
         if (item.path == _cacheFilePath) continue;
         std::remove(item.path.c_str());
-        std::remove((item.path + ".meta").c_str());
+        const std::string metadataPath = item.path + ".meta";
+        struct stat metadataInfo{};
+        if (stat(metadataPath.c_str(), &metadataInfo) == 0 && S_ISREG(metadataInfo.st_mode)) {
+            total -= metadataInfo.st_size;
+        }
+        std::remove(metadataPath.c_str());
         total -= item.size;
     }
     struct stat current{};
-    if (stat(_cacheFilePath.c_str(), &current) == 0 && current.st_size > MAX_CACHE_BYTES) {
-        std::remove(_cacheFilePath.c_str());
-        std::remove((_cacheFilePath + ".meta").c_str());
+    if (stat(_cacheFilePath.c_str(), &current) == 0) {
+        off_t currentTotal = current.st_size;
+        struct stat currentMetadata{};
+        if (stat((_cacheFilePath + ".meta").c_str(), &currentMetadata) == 0 &&
+            S_ISREG(currentMetadata.st_mode)) {
+            currentTotal += currentMetadata.st_size;
+        }
+        if (currentTotal > MAX_CACHE_BYTES) {
+            std::remove(_cacheFilePath.c_str());
+            std::remove((_cacheFilePath + ".meta").c_str());
+        }
     }
 }
 

@@ -8,8 +8,8 @@ extern "C" JNIEXPORT jlong JNICALL
 Java_com_jegly_offlineLLM_smollm_SmolLM_loadModel(JNIEnv* env, jobject thiz, jstring modelPath, jfloat minP,
                                             jfloat temperature, jfloat topP, jint topK, jfloat repeatPenalty,
                                             jboolean storeChats, jlong contextSize, jint maxBatchSize,
-                                            jstring chatTemplate, jint nThreads, jboolean useMmap, jboolean useMlock,
-                                            jstring cacheDirectory) {
+                                            jstring chatTemplate, jint nThreads, jint nThreadsBatch,
+                                            jboolean useMmap, jboolean useMlock, jstring cacheDirectory) {
     jboolean    isCopy           = true;
     const char* modelPathCstr    = env->GetStringUTFChars(modelPath, &isCopy);
     auto*       llmInference     = new LLMInference();
@@ -18,8 +18,8 @@ Java_com_jegly_offlineLLM_smollm_SmolLM_loadModel(JNIEnv* env, jobject thiz, jst
 
     try {
         llmInference->loadModel(modelPathCstr, minP, temperature, topP, topK, repeatPenalty,
-                                storeChats, contextSize, maxBatchSize, chatTemplateCstr, nThreads, useMmap, useMlock,
-                                cacheDirectoryCstr);
+                                storeChats, contextSize, maxBatchSize, chatTemplateCstr, nThreads,
+                                nThreadsBatch, useMmap, useMlock, cacheDirectoryCstr);
     } catch (std::exception& error) {
         env->ReleaseStringUTFChars(modelPath, modelPathCstr);
         env->ReleaseStringUTFChars(chatTemplate, chatTemplateCstr);
