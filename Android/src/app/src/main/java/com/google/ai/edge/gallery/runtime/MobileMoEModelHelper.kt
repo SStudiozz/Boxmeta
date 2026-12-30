@@ -14,8 +14,10 @@ import kotlinx.coroutines.NonCancellable
 import com.google.ai.edge.gallery.data.Model
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.joinAll
 
 private const val TAG = "BoxMobileMoEModelHelper"
 
@@ -37,9 +39,7 @@ object MobileMoEModelHelper : LlmModelHelper {
         val scope = coroutineScope ?: CoroutineScope(Dispatchers.IO)
         scope.launch {
             try {
-                require(
-                    android.os.Process.is64Bit() && Build.SUPPORTED_ABIS.contains("arm64-v8a")
-                ) {
+                require(android.os.Process.is64Bit() && Build.SUPPORTED_ABIS.contains("arm64-v8a")) {
                     "MobileMoE PTE models currently require a 64-bit ARM64 Android app and device"
                 }
                 require(!supportImage && !supportAudio) {
@@ -55,7 +55,6 @@ object MobileMoEModelHelper : LlmModelHelper {
                 ).coerceIn(1, minOf(4, availableThreads))
                 val previous = synchronized(engines) { engines.remove(model.name) }
                 previous?.let {
-                    // Free the old model before loading another copy on memory-constrained phones.
                     withContext(Dispatchers.IO) {
                         it.stop()
                         it.close()
@@ -66,12 +65,11 @@ object MobileMoEModelHelper : LlmModelHelper {
                     val tokenizerDirectory = MobileMoEEngine.validateFiles(modelPath)
                     MobileMoEEngine(modelPath, tokenizerDirectory, configuredThreads, systemPrompt)
                 }
-                synchronized(engines) {
-                    engines[model.name] = engine
-                }
+                synchronized(engines) { engines[model.name] = engine }
                 model.instance = engine
                 withContext(Dispatchers.Main) { onDone("") }
             } catch (error: Throwable) {
+                if (error is CancellationException) throw error
                 Log.e(TAG, "MobileMoE initialization failed", error)
                 withContext(Dispatchers.Main) {
                     onDone(error.message ?: "MobileMoE initialization failed")
@@ -107,14 +105,16 @@ object MobileMoEModelHelper : LlmModelHelper {
 
     override fun cleanUp(model: Model, onDone: () -> Unit) {
         CoroutineScope(Dispatchers.IO).launch {
-            synchronized(engines) {
-                engines.remove(model.name)?.let { previous ->
-                    previous.stop()
-                    previous.close()
-                }
+            val engine = synchronized(engines) { engines.remove(model.name) }
+            try {
+                engine?.stop()
+                engine?.close()
+            } catch (error: Throwable) {
+                Log.e(TAG, "MobileMoE cleanup failed", error)
+            } finally {
+                model.instance = null
+                withContext(Dispatchers.Main) { onDone() }
             }
-            model.instance = null
-            withContext(Dispatchers.Main) { onDone() }
         }
     }
 
@@ -145,6 +145,13 @@ object MobileMoEModelHelper : LlmModelHelper {
 
         val scope = coroutineScope ?: CoroutineScope(Dispatchers.IO)
         scope.launch {
+            val tokenChannel = Channel<String>(Channel.UNLIMITED)
+            val tokenConsumer = scope.launch(Dispatchers.Main.immediate) {
+                for (piece in tokenChannel) {
+                    val visiblePiece = piece.replace("<|eot|>", "")
+                    if (visiblePiece.isNotEmpty()) resultListener(visiblePiece, false, null)
+                }
+            }
             try {
                 val maxTokens = model.getIntConfigValue(
                     ConfigKeys.MAX_TOKENS, DEFAULT_MAX_TOKEN
@@ -155,27 +162,29 @@ object MobileMoEModelHelper : LlmModelHelper {
 
                 withContext(Dispatchers.IO) {
                     engine.generate(input, maxTokens, temperature) { piece ->
-                        val visiblePiece = piece.replace("<|eot|>", "")
-                        if (visiblePiece.isNotEmpty()) {
-                            scope.launch(Dispatchers.Main.immediate) {
-                                resultListener(visiblePiece, false, null)
-                            }
-                        }
+                        tokenChannel.trySend(piece)
                     }
                 }
+                tokenChannel.close()
+                tokenConsumer.join()
                 withContext(Dispatchers.Main.immediate) {
                     resultListener("", true, null)
                 }
             } catch (cancelled: CancellationException) {
+                tokenChannel.close()
+                withContext(NonCancellable) { tokenConsumer.join() }
                 withContext(NonCancellable + Dispatchers.Main.immediate) {
                     resultListener("", true, null)
                 }
             } catch (error: Throwable) {
+                tokenChannel.close()
+                withContext(NonCancellable) { tokenConsumer.join() }
                 Log.e(TAG, "MobileMoE inference failed", error)
                 withContext(Dispatchers.Main.immediate) {
                     onError(error.message ?: "MobileMoE inference failed")
                 }
             } finally {
+                tokenChannel.close()
                 withContext(NonCancellable + Dispatchers.Main.immediate) {
                     cleanUpListener()
                 }
