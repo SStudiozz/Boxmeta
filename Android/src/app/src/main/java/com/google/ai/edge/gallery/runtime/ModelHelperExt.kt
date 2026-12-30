@@ -28,6 +28,10 @@ val Model.runtimeHelper: LlmModelHelper
     if (this.runtimeType == RuntimeType.AICORE) {
       return AICoreModelHelper
     }
+    // Box: Route ExecuTorch PTE models through the MobileMoE runtime.
+    if (downloadFileName.endsWith(".pte", ignoreCase = true)) {
+      return MobileMoEModelHelper
+    }
     // Box: Route GGUF models through llama.cpp engine
     // For imported models, downloadFileName includes the IMPORTS_DIR prefix, so extract just the filename
     val fileNameToCheck = if (imported && downloadFileName.startsWith("$IMPORTS_DIR/")) {
