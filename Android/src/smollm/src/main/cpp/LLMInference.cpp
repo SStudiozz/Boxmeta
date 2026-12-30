@@ -43,7 +43,10 @@ LLMInference::loadModel(const char *model_path, float minP, float temperature, f
 
     llama_context_params ctx_params = llama_context_default_params();
     ctx_params.n_ctx = contextSize;
-    ctx_params.n_batch = contextSize;
+    // Bound prompt-processing batches independently from the context window.
+    // Large contexts should not force equally large transient batches on mobile devices.
+    ctx_params.n_batch = static_cast<uint32_t>(std::min<long>(contextSize, 512L));
+    LOGi("llama batch size = %u", ctx_params.n_batch);
     ctx_params.n_threads = nThreads;
     ctx_params.no_perf = true;
     _ctx = llama_init_from_model(_model, ctx_params);
