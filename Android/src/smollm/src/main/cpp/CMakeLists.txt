@@ -18,6 +18,34 @@ if (BOX_ENABLE_RUST_BATCH_POLICY)
         message(FATAL_ERROR "No Rust target mapping for Android ABI: ${ANDROID_ABI}")
     endif()
 
+    if (CMAKE_HOST_SYSTEM_NAME STREQUAL "Linux")
+        set(BOX_NDK_HOST_TAG "linux-x86_64")
+    elseif (CMAKE_HOST_SYSTEM_NAME STREQUAL "Darwin")
+        set(BOX_NDK_HOST_TAG "darwin-x86_64")
+    elseif (CMAKE_HOST_SYSTEM_NAME STREQUAL "Windows")
+        set(BOX_NDK_HOST_TAG "windows-x86_64")
+    else()
+        message(FATAL_ERROR "Unsupported host for Rust Android cross-compilation: ${CMAKE_HOST_SYSTEM_NAME}")
+    endif()
+    if (ANDROID_ABI STREQUAL "arm64-v8a")
+        set(BOX_RUST_LINKER_ABI "aarch64-linux-android")
+    elseif (ANDROID_ABI STREQUAL "armeabi-v7a")
+        set(BOX_RUST_LINKER_ABI "armv7a-linux-androideabi")
+    elseif (ANDROID_ABI STREQUAL "x86_64")
+        set(BOX_RUST_LINKER_ABI "x86_64-linux-android")
+    else()
+        set(BOX_RUST_LINKER_ABI "i686-linux-android")
+    endif()
+    set(BOX_RUST_LINKER "${CMAKE_ANDROID_NDK}/toolchains/llvm/prebuilt/${BOX_NDK_HOST_TAG}/bin/${BOX_RUST_LINKER_ABI}${CMAKE_SYSTEM_VERSION}-clang")
+    if (CMAKE_HOST_SYSTEM_NAME STREQUAL "Windows")
+        set(BOX_RUST_LINKER "${BOX_RUST_LINKER}.cmd")
+    endif()
+    if (NOT EXISTS "${BOX_RUST_LINKER}")
+        message(FATAL_ERROR "Rust Android linker not found: ${BOX_RUST_LINKER}")
+    endif()
+    string(TOUPPER "${BOX_RUST_TARGET}" BOX_RUST_TARGET_ENV)
+    string(REPLACE "-" "_" BOX_RUST_TARGET_ENV "${BOX_RUST_TARGET_ENV}")
+
     set(BOX_RUST_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../../rust/batch_policy")
     set(BOX_RUST_MANIFEST "${BOX_RUST_DIR}/Cargo.toml")
     set(BOX_RUST_TARGET_DIR "${CMAKE_CURRENT_BINARY_DIR}/rust-target")
@@ -26,6 +54,7 @@ if (BOX_ENABLE_RUST_BATCH_POLICY)
         OUTPUT "${BOX_RUST_LIBRARY}"
         COMMAND ${CMAKE_COMMAND} -E env
             CARGO_TARGET_DIR=${BOX_RUST_TARGET_DIR}
+            CARGO_TARGET_${BOX_RUST_TARGET_ENV}_LINKER=${BOX_RUST_LINKER}
             ${CARGO_EXECUTABLE} build --manifest-path ${BOX_RUST_MANIFEST}
             --target ${BOX_RUST_TARGET} --release
         DEPENDS "${BOX_RUST_DIR}/Cargo.toml" "${BOX_RUST_DIR}/src/lib.rs"
