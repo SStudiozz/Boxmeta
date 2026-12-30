@@ -245,7 +245,10 @@ open class LlmChatViewModelBase() : ChatViewModel() {
       var inferenceInput = input
       if (priorHistory.isNotEmpty()) {
         try {
-          val threshold = CceSettings.getTokenThreshold(GalleryApplication.appContext)
+          val modelMaxTokens = model.getIntConfigValue(ConfigKeys.MAX_TOKENS, model.llmMaxToken)
+          val threshold = CceSettings.getTokenThreshold(
+            GalleryApplication.appContext, modelMaxTokens.takeIf { it > 0 }
+          )
           val compactedJson = CceCompactor.compact(
             GalleryApplication.appContext, cacheHistoryJson, input, threshold
           )
