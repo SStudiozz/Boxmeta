@@ -103,6 +103,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import com.google.ai.edge.gallery.runtime.KvCacheManager
+import com.google.ai.edge.gallery.ui.llmchat.CceSettings
 import com.google.ai.edge.gallery.runtime.LlamaCppModelHelper
 
 private val THEME_OPTIONS = listOf(Theme.THEME_AUTO, Theme.THEME_LIGHT, Theme.THEME_DARK)
@@ -129,6 +130,7 @@ fun SettingsDialog(
   val context = LocalContext.current
   var selectedRenderResolution by remember { mutableStateOf(RenderResolutionSettings.get(context)) }
   var kvCacheEnabled by remember { mutableStateOf(KvCacheManager.isEnabled(context)) }
+  var cceTokenThreshold by remember { mutableStateOf(CceSettings.getTokenThreshold(context)) }
   var kvCacheStats by remember { mutableStateOf(KvCacheManager.Stats(0, 0L)) }
   var kvCacheEntries by remember { mutableStateOf(emptyList<KvCacheManager.Entry>()) }
   var showClearKvCacheDialog by remember { mutableStateOf(false) }
@@ -246,6 +248,43 @@ fun SettingsDialog(
                 )
               }
             }
+          }
+
+          // Automatic conversation compaction threshold.
+          Column(
+            modifier = Modifier.fillMaxWidth().semantics(mergeDescendants = true) {},
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+          ) {
+            Text(
+              "Conversation compaction",
+              style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Medium),
+            )
+            Text(
+              "CCE compresses chat history when its estimated token count exceeds this limit. Applies to GGUF, LiteRT and PTE text chats.",
+              style = MaterialTheme.typography.bodySmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+              CceSettings.OPTIONS.forEachIndexed { index, threshold ->
+                SegmentedButton(
+                  selected = threshold == cceTokenThreshold,
+                  onCheckedChange = {
+                    cceTokenThreshold = threshold
+                    CceSettings.setTokenThreshold(context, threshold)
+                  },
+                  shape = SegmentedButtonDefaults.itemShape(
+                    index = index,
+                    count = CceSettings.OPTIONS.size,
+                  ),
+                  label = { Text(if (threshold >= 1024) "${threshold / 1024}K" else "$threshold") },
+                )
+              }
+            }
+            Text(
+              "Selected threshold: $cceTokenThreshold tokens",
+              style = MaterialTheme.typography.bodySmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
           }
 
           // Persistent GGUF KV cache management.
