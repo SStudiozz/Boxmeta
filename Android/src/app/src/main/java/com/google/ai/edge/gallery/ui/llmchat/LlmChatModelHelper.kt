@@ -46,6 +46,7 @@ import com.google.ai.edge.litertlm.SamplerConfig
 import com.google.ai.edge.litertlm.ToolProvider
 import java.io.ByteArrayOutputStream
 import java.util.concurrent.CancellationException
+import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CoroutineScope
 
 private const val TAG = "AGLlmChatModelHelper"
@@ -54,7 +55,8 @@ data class LlmModelInstance(val engine: Engine, var conversation: Conversation)
 
 object LlmChatModelHelper : LlmModelHelper {
   // Indexed by model name.
-  private val cleanUpListeners: MutableMap<String, CleanUpListener> = mutableMapOf()
+  private val cleanUpListeners = ConcurrentHashMap<String, CleanUpListener>()
+  private val conversationCreationLock = Any()
 
   @OptIn(ExperimentalApi::class) // opt-in experimental flags
   override fun initialize(
@@ -117,39 +119,50 @@ object LlmChatModelHelper : LlmModelHelper {
       )
 
     // Create an instance of LiteRT LM engine and conversation.
+    var engine: Engine? = null
+    var conversation: Conversation? = null
     try {
-      val engine = Engine(engineConfig)
-      engine.initialize()
+      val loadedEngine = Engine(engineConfig)
+      engine = loadedEngine
+      loadedEngine.initialize()
 
-      ExperimentalFlags.enableConversationConstrainedDecoding =
-        enableConversationConstrainedDecoding
-      val conversation =
-        engine.createConversation(
-          ConversationConfig(
-            samplerConfig =
-              if (preferredBackend is Backend.NPU) {
-                null
-              } else {
-                SamplerConfig(
-                  topK = topK,
-                  topP = topP.toDouble(),
-                  temperature = temperature.toDouble(),
-                )
-              },
-            systemInstruction = systemInstruction,
-            tools = tools,
+      val createdConversation = synchronized(conversationCreationLock) {
+        ExperimentalFlags.enableConversationConstrainedDecoding =
+          enableConversationConstrainedDecoding
+        try {
+          loadedEngine.createConversation(
+            ConversationConfig(
+              samplerConfig =
+                if (preferredBackend is Backend.NPU) {
+                  null
+                } else {
+                  SamplerConfig(
+                    topK = topK,
+                    topP = topP.toDouble(),
+                    temperature = temperature.toDouble(),
+                  )
+                },
+              systemInstruction = systemInstruction,
+              tools = tools,
+            )
           )
-        )
-      ExperimentalFlags.enableConversationConstrainedDecoding = false
-      model.instance = LlmModelInstance(engine = engine, conversation = conversation)
+        } finally {
+          ExperimentalFlags.enableConversationConstrainedDecoding = false
+        }
+      }
+      conversation = createdConversation
+      model.instance = LlmModelInstance(engine = loadedEngine, conversation = createdConversation)
     } catch (e: Exception) {
+      runCatching { conversation?.close() }
+      runCatching { engine?.close() }
+      model.instance = null
       onDone(cleanUpMediapipeTaskErrorMessage(e.message ?: "Unknown error"))
       return
     }
     onDone("")
   }
 
-  @OptIn(ExperimentalApi::class) // opt-in experimental flags
+  @OptIn(ExperimentalApi::class)
   override fun resetConversation(
     model: Model,
     supportImage: Boolean,
@@ -158,80 +171,77 @@ object LlmChatModelHelper : LlmModelHelper {
     tools: List<ToolProvider>,
     enableConversationConstrainedDecoding: Boolean,
   ) {
+    val instance = model.instance as? LlmModelInstance ?: return
     try {
       Log.d(TAG, "Resetting conversation for model '${model.name}'")
-
-      val instance = model.instance as LlmModelInstance? ?: return
-      instance.conversation.close()
-
       val engine = instance.engine
       val topK = model.getIntConfigValue(key = ConfigKeys.TOPK, defaultValue = DEFAULT_TOPK)
       val topP = model.getFloatConfigValue(key = ConfigKeys.TOPP, defaultValue = DEFAULT_TOPP)
       val temperature =
         model.getFloatConfigValue(key = ConfigKeys.TEMPERATURE, defaultValue = DEFAULT_TEMPERATURE)
-      val shouldEnableImage = supportImage
-      val shouldEnableAudio = supportAudio
-      Log.d(TAG, "Enable image: $shouldEnableImage, enable audio: $shouldEnableAudio")
+      val accelerator = model.getStringConfigValue(
+        key = ConfigKeys.ACCELERATOR,
+        defaultValue = Accelerator.GPU.label,
+      )
 
-      val accelerator =
-        model.getStringConfigValue(
-          key = ConfigKeys.ACCELERATOR,
-          defaultValue = Accelerator.GPU.label,
-        )
-      ExperimentalFlags.enableConversationConstrainedDecoding =
-        enableConversationConstrainedDecoding
-      val newConversation =
-        engine.createConversation(
-          ConversationConfig(
-            samplerConfig =
-              if (accelerator == Accelerator.NPU.label) {
-                null
-              } else {
-                SamplerConfig(
+      val replacement = synchronized(conversationCreationLock) {
+        ExperimentalFlags.enableConversationConstrainedDecoding =
+          enableConversationConstrainedDecoding
+        try {
+          engine.createConversation(
+            ConversationConfig(
+              samplerConfig =
+                if (accelerator == Accelerator.NPU.label) null else SamplerConfig(
                   topK = topK,
                   topP = topP.toDouble(),
                   temperature = temperature.toDouble(),
-                )
-              },
-            systemInstruction = systemInstruction,
-            tools = tools,
+                ),
+              systemInstruction = systemInstruction,
+              tools = tools,
+            )
           )
-        )
-      ExperimentalFlags.enableConversationConstrainedDecoding = false
-      instance.conversation = newConversation
+        } finally {
+          ExperimentalFlags.enableConversationConstrainedDecoding = false
+        }
+      }
 
+      // Swap only after replacement is ready; a failed reset keeps the active conversation usable.
+      val previous = instance.conversation
+      instance.conversation = replacement
+      runCatching { previous.close() }
       Log.d(TAG, "Resetting done")
     } catch (e: Exception) {
-      Log.d(TAG, "Failed to reset conversation", e)
+      Log.e(TAG, "Failed to reset conversation; preserving the active instance", e)
     }
   }
 
   override fun cleanUp(model: Model, onDone: () -> Unit) {
-    if (model.instance == null) {
-      return
-    }
-
-    val instance = model.instance as LlmModelInstance
+    val instance = model.instance as? LlmModelInstance
+    if (instance != null) model.instance = null
 
     try {
-      instance.conversation.close()
-    } catch (e: Exception) {
-      Log.e(TAG, "Failed to close the conversation: ${e.message}")
+      if (instance != null) {
+        runCatching { instance.conversation.cancelProcess() }
+        try {
+          instance.conversation.close()
+        } catch (e: Exception) {
+          Log.e(TAG, "Failed to close the conversation: ${e.message}")
+        }
+        try {
+          instance.engine.close()
+        } catch (e: Exception) {
+          Log.e(TAG, "Failed to close the engine: ${e.message}")
+        }
+      }
+    } finally {
+      try {
+        cleanUpListeners.remove(model.name)?.invoke()
+      } catch (e: Exception) {
+        Log.e(TAG, "LiteRT cleanup listener failed", e)
+      } finally {
+        onDone()
+      }
     }
-
-    try {
-      instance.engine.close()
-    } catch (e: Exception) {
-      Log.e(TAG, "Failed to close the engine: ${e.message}")
-    }
-
-    val onCleanUp = cleanUpListeners.remove(model.name)
-    if (onCleanUp != null) {
-      onCleanUp()
-    }
-    model.instance = null
-
-    onDone()
     Log.d(TAG, "Clean up done.")
   }
 
@@ -258,9 +268,7 @@ object LlmChatModelHelper : LlmModelHelper {
     }
 
     // Set listener.
-    if (!cleanUpListeners.containsKey(model.name)) {
-      cleanUpListeners[model.name] = cleanUpListener
-    }
+    cleanUpListeners.putIfAbsent(model.name, cleanUpListener)
 
     val conversation = instance.conversation
 

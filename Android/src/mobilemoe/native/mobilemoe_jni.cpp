@@ -188,7 +188,14 @@ Java_com_google_ai_edge_gallery_runtime_MobileMoEBridge_nativeGenerate(
     jfloat temperature, jobject callback) {
     MobileMoEHandle* handle = getHandle(env, pointer);
     if (handle == nullptr) return -1;
-    handle->stopRequested.store(false);
+    if (handle->stopRequested.exchange(false)) {
+        handle->runner->reset();
+        return 1;
+    }
+
+    bool eosObserved = false;
+    std::string eosWindow;
+    uint64_t generatedTokenCount = 0;
 
     try {
         const std::string input = fromJava(env, prompt);
@@ -230,7 +237,29 @@ Java_com_google_ai_edge_gallery_runtime_MobileMoEBridge_nativeGenerate(
         const auto error = handle->runner->generate(
             input, config,
             [&](const std::string& piece) {
-                if (piece.empty() || env->ExceptionCheck()) return;
+                if (env->ExceptionCheck()) return;
+                // TextTokenGenerator clears its internal stop flag when the decode loop starts.
+                // Re-apply stop requests here, including those arriving during prompt prefill.
+                if (handle->stopRequested.load()) {
+                    handle->runner->stop();
+                    return;
+                }
+                static const std::vector<std::string> endMarkers = {
+                    "<|eot|>", "<|end_of_turn|>", "<|im_end|>",
+                    "<|endoftext|>", "<|eos|>"
+                };
+                eosWindow += piece;
+                constexpr size_t longestEndMarker = 14;
+                if (eosWindow.size() > longestEndMarker) {
+                    eosWindow.erase(0, eosWindow.size() - longestEndMarker);
+                }
+                for (const auto& marker : endMarkers) {
+                    if (eosWindow.find(marker) != std::string::npos) {
+                        eosObserved = true;
+                        break;
+                    }
+                }
+                if (piece.empty()) return;
                 pendingPiece += piece;
                 ++pendingPieceCount;
                 const auto now = std::chrono::steady_clock::now();
@@ -239,7 +268,8 @@ Java_com_google_ai_edge_gallery_runtime_MobileMoEBridge_nativeGenerate(
                     flushPending();
                 }
             },
-            [](const Stats& stats) {
+            [&generatedTokenCount](const Stats& stats) {
+                generatedTokenCount = static_cast<uint64_t>(std::max<int64_t>(0, stats.num_generated_tokens));
                 const std::string summary = stats_to_json_string(stats);
                 __android_log_print(ANDROID_LOG_INFO, "BoxMobileMoE",
                                     "PTE inference metrics: %s", summary.c_str());
@@ -257,6 +287,15 @@ Java_com_google_ai_edge_gallery_runtime_MobileMoEBridge_nativeGenerate(
             throw std::runtime_error(
                 "MobileMoE generation failed (ExecuTorch error " +
                 std::to_string(static_cast<int>(error)) + ")");
+        }
+        // TextLLMRunner emits its first token from prefill separately; Stats counts only
+        // the subsequent decode loop (max_new_tokens - 1).
+        const uint64_t decodeBudget = static_cast<uint64_t>(std::max(0, maxNewTokens - 1));
+        if (generatedTokenCount >= decodeBudget && !eosObserved) {
+            __android_log_print(ANDROID_LOG_INFO, "BoxMobileMoE",
+                                "Output limit reached (%llu decode tokens); continuation available",
+                                static_cast<unsigned long long>(generatedTokenCount));
+            return 2;
         }
         return 0;
     } catch (const std::exception& error) {

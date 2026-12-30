@@ -20,7 +20,9 @@ def compact_json(messages_json, query, cache_root, budget=4096):
     system_text = "\n\n".join(m.get("content", "") for m in system_messages if m.get("content"))
     system_tokens = tokenizer.count(system_text) + (4 if system_text else 0)
     context_budget = max(256, budget - system_tokens)
-    work_dir = Path(tempfile.mkdtemp(prefix="box-cce-", dir=cache_root))
+    cache_root = Path(cache_root)
+    cache_root.mkdir(parents=True, exist_ok=True)
+    work_dir = Path(tempfile.mkdtemp(prefix="box-cce-", dir=str(cache_root)))
     store = None
     try:
         config = CCEConfig(

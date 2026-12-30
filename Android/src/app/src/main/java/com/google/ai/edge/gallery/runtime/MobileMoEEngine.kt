@@ -2,6 +2,15 @@ package com.google.ai.edge.gallery.runtime
 
 import java.io.File
 
+internal enum class MobileMoEGenerationOutcome { COMPLETED, STOPPED, TOKEN_LIMIT_REACHED }
+
+internal fun mobileMoEOutcomeForStatus(status: Int): MobileMoEGenerationOutcome = when (status) {
+    0 -> MobileMoEGenerationOutcome.COMPLETED
+    1 -> MobileMoEGenerationOutcome.STOPPED
+    2 -> MobileMoEGenerationOutcome.TOKEN_LIMIT_REACHED
+    else -> throw IllegalStateException("Unknown MobileMoE generation status: $status")
+}
+
 /**
  * A loaded MobileMoE PTE model. ExecuTorch keeps the model and KV cache resident
  * between turns; only the incremental user turn is passed after the first turn.
@@ -17,6 +26,7 @@ internal class MobileMoEEngine(
     @Volatile private var handle: Long =
         bridge.nativeCreate(modelPath, tokenizerDirectory, cpuThreads)
     private var firstTurn = true
+    @Volatile private var stopRequested = false
     private var systemPrompt: String = systemInstruction
 
     @Synchronized
@@ -25,7 +35,9 @@ internal class MobileMoEEngine(
         maxNewTokens: Int,
         temperature: Float,
         onToken: (String) -> Unit,
-    ): Boolean {
+        allowAfterStop: Boolean = false,
+    ): MobileMoEGenerationOutcome {
+        if (stopRequested) return MobileMoEGenerationOutcome.STOPPED
         val currentHandle = handle
         check(currentHandle != 0L) { "MobileMoE model is closed" }
         val prompt = MobileMoEChatPrompt.forUserMessage(input, firstTurn, systemPrompt)
@@ -41,12 +53,19 @@ internal class MobileMoEEngine(
             firstTurn = true
             error("MobileMoE generation failed")
         }
-        if (status == 1) {
+        val outcome = mobileMoEOutcomeForStatus(status)
+        if (outcome == MobileMoEGenerationOutcome.STOPPED || stopRequested) {
             firstTurn = true
-            return false
+            return MobileMoEGenerationOutcome.STOPPED
         }
         firstTurn = false
-        return true
+        return outcome
+    }
+
+    // Clear this before launching a new request, never inside generate(), so a stop
+    // tapped before its coroutine starts cannot be erased.
+    fun beginGeneration() {
+        stopRequested = false
     }
 
     // stop() must interrupt synchronized generate(), so it uses a separate lock.
@@ -62,6 +81,7 @@ internal class MobileMoEEngine(
         val current = handle
         check(current != 0L) { "MobileMoE model is closed" }
         bridge.nativeReset(current)
+        stopRequested = false
         systemPrompt = newSystemInstruction
         firstTurn = true
     }

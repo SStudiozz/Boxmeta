@@ -37,6 +37,7 @@ object MobileMoEModelHelper : LlmModelHelper {
     ) {
         val scope = coroutineScope ?: CoroutineScope(Dispatchers.IO)
         scope.launch {
+            var candidate: MobileMoEEngine? = null
             try {
                 require(android.os.Process.is64Bit() && Build.SUPPORTED_ABIS.contains("arm64-v8a")) {
                     "MobileMoE PTE models currently require a 64-bit ARM64 Android app and device"
@@ -51,8 +52,10 @@ object MobileMoEModelHelper : LlmModelHelper {
                 val availableThreads = Runtime.getRuntime().availableProcessors().coerceIn(1, 8)
                 val configuredThreads = model.getIntConfigValue(
                     ConfigKeys.CPU_THREADS, CpuThreadDefaults.performanceThreads()
-                ).coerceIn(1, minOf(4, availableThreads))
-                val previous = synchronized(engines) { engines.remove(model.name) }
+                ).coerceIn(1, availableThreads)
+                val previous = synchronized(engines) {
+                    engines.remove(model.name).also { model.instance = null }
+                }
                 previous?.let {
                     withContext(Dispatchers.IO) {
                         it.stop()
@@ -64,10 +67,19 @@ object MobileMoEModelHelper : LlmModelHelper {
                     val tokenizerDirectory = MobileMoEEngine.validateFiles(modelPath)
                     MobileMoEEngine(modelPath, tokenizerDirectory, configuredThreads, systemPrompt)
                 }
+                candidate = engine
                 synchronized(engines) { engines[model.name] = engine }
                 model.instance = engine
                 withContext(Dispatchers.Main) { onDone("") }
             } catch (error: Throwable) {
+                synchronized(engines) {
+                    if (engines[model.name] === candidate) engines.remove(model.name)
+                }
+                if (model.instance === candidate) model.instance = null
+                withContext(NonCancellable + Dispatchers.IO) {
+                    runCatching { candidate?.stop() }
+                    runCatching { candidate?.close() }
+                }
                 if (error is CancellationException) throw error
                 Log.e(TAG, "MobileMoE initialization failed", error)
                 withContext(Dispatchers.Main) {
@@ -109,7 +121,9 @@ object MobileMoEModelHelper : LlmModelHelper {
             } catch (error: Throwable) {
                 Log.e(TAG, "MobileMoE cleanup failed", error)
             } finally {
-                model.instance = null
+                synchronized(engines) {
+                    if (model.instance === engine) model.instance = null
+                }
                 withContext(Dispatchers.Main) { onDone() }
             }
         }
@@ -140,6 +154,7 @@ object MobileMoEModelHelper : LlmModelHelper {
             return
         }
 
+        engine.beginGeneration()
         val scope = coroutineScope ?: CoroutineScope(Dispatchers.IO)
         scope.launch {
             val pendingText = StringBuilder()
@@ -164,10 +179,30 @@ object MobileMoEModelHelper : LlmModelHelper {
                     ConfigKeys.TEMPERATURE, DEFAULT_TEMPERATURE
                 ).coerceIn(0f, 1f)
 
-                withContext(Dispatchers.IO) {
+                val firstPass = withContext(Dispatchers.IO) {
                     engine.generate(input, maxTokens, temperature) { piece ->
                         synchronized(pendingTextLock) { pendingText.append(piece) }
                         outputSignal.trySend(Unit)
+                    }
+                }
+                if (firstPass == MobileMoEGenerationOutcome.TOKEN_LIMIT_REACHED) {
+                    Log.i(TAG, "MobileMoE response reached its token limit; granting 15 continuation tokens")
+                    try {
+                        withContext(Dispatchers.IO) {
+                            engine.generate(
+                                "Continue the previous answer exactly where it stopped. Do not repeat earlier text or add an introduction. Finish the current thought.",
+                                15,
+                                temperature,
+                                onToken = { piece ->
+                                    synchronized(pendingTextLock) { pendingText.append(piece) }
+                                    outputSignal.trySend(Unit)
+                                },
+                                allowAfterStop = true,
+                            )
+                        }
+                    } catch (continuationError: Throwable) {
+                        if (continuationError is CancellationException) throw continuationError
+                        Log.w(TAG, "The 15-token continuation could not run; keeping the existing response", continuationError)
                     }
                 }
                 outputSignal.trySend(Unit)
@@ -184,7 +219,8 @@ object MobileMoEModelHelper : LlmModelHelper {
                     resultListener("", true, null)
                 }
             } catch (error: Throwable) {
-                tokenChannel.close()
+                outputSignal.trySend(Unit)
+                outputSignal.close()
                 withContext(NonCancellable) { tokenConsumer.join() }
                 Log.e(TAG, "MobileMoE inference failed", error)
                 withContext(Dispatchers.Main.immediate) {
