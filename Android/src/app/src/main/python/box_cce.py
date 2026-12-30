@@ -10,13 +10,11 @@ from cce_core.engine import CCEEngine
 from cce_core.ingestion import tokenizer
 
 
-# Exact identifiers often carry decisions that abstractive/extractive summaries
-# should not be allowed to silently rewrite or omit (model names, export profiles,
-# issue IDs, deployment labels, and similar user-provided values).
+# Exact identifiers often carry decisions that summaries must not silently omit.
 _EXACT_IDENTIFIER = re.compile(
-    r"\\b(?=[A-Z0-9-]*[0-9])[A-Z][A-Z0-9]*(?:-[A-Z0-9]+)+\\b"
+    r"\b(?=[A-Z0-9-]*[0-9])[A-Z][A-Z0-9]*(?:-[A-Z0-9]+)+\b"
 )
-_SENTENCE_BOUNDARY = re.compile(r"(?<=[.!?])\\s+")
+_SENTENCE_BOUNDARY = re.compile(r"(?<=[.!?])\s+")
 _MAX_PRESERVED_FACTS = 32
 _MAX_FACT_CHARS = 600
 
@@ -51,7 +49,7 @@ def compact_json(messages_json, query, cache_root, budget=4096):
     if original_tokens <= budget or len(turns) < 2:
         return json.dumps(messages, ensure_ascii=False)
 
-    system_text = "\\n\\n".join(
+    system_text = "\n\n".join(
         m.get("content", "") for m in system_messages if m.get("content")
     )
     preserved_facts = _extract_preserved_facts(turns)
@@ -59,8 +57,8 @@ def compact_json(messages_json, query, cache_root, budget=4096):
     if preserved_facts:
         preserved_text = (
             "Preserved exact identifiers and associated facts from earlier conversation. "
-            "These are authoritative user-provided values; retain their exact spelling:\\n"
-            + "\\n".join(f"- {fact}" for fact in preserved_facts)
+            "These are authoritative user-provided values; retain their exact spelling:\n"
+            + "\n".join(f"- {fact}" for fact in preserved_facts)
         )
 
     preserved_tokens = tokenizer.count(preserved_text) + (4 if preserved_text else 0)
@@ -88,7 +86,7 @@ def compact_json(messages_json, query, cache_root, budget=4096):
         cce_system = next(
             (m.get("content", "") for m in compacted if m.get("role") == "system"), ""
         )
-        merged_system = "\\n\\n".join(
+        merged_system = "\n\n".join(
             x for x in (system_text, cce_system, preserved_text) if x
         )
         output = [{"role": "system", "content": merged_system}] if merged_system else []
