@@ -9,60 +9,47 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 
+# Cross-compile lookup mirrors ExecuTorch's own Android Llama runner build.
+list(APPEND CMAKE_FIND_ROOT_PATH "${CMAKE_PREFIX_PATH}")
 find_package(executorch CONFIG REQUIRED FIND_ROOT_PATH_BOTH)
+executorch_target_link_options_shared_lib(executorch)
 
-# Reuse the official ExecuTorch Llama runner and Hugging Face tokenizer adapter.
+# Build the exact upstream Llama tokenizer/runner wrapper used by llama_main.
 add_subdirectory(
     "${EXECUTORCH_ROOT}/examples/models/llama/runner"
     "${CMAKE_CURRENT_BINARY_DIR}/llama_runner"
 )
 
-if(COMMAND executorch_target_link_options_shared_lib)
-    executorch_target_link_options_shared_lib(executorch)
-endif()
-
 add_library(mobilemoe SHARED mobilemoe_jni.cpp)
-target_include_directories(mobilemoe PRIVATE
-    "${EXECUTORCH_ROOT}/.."
-    "${EXECUTORCH_ROOT}/examples/models/llama/runner"
-)
+target_include_directories(mobilemoe PRIVATE "${EXECUTORCH_ROOT}/..")
 
-set(mobilemoe_link_libraries llama_runner executorch)
+set(mobilemoe_link_libraries executorch)
 
 if(TARGET optimized_native_cpu_ops_lib)
     list(APPEND mobilemoe_link_libraries
         optimized_native_cpu_ops_lib optimized_kernels portable_kernels cpublas eigen_blas)
-    if(COMMAND executorch_target_link_options_shared_lib)
-        executorch_target_link_options_shared_lib(optimized_native_cpu_ops_lib)
-    endif()
+    executorch_target_link_options_shared_lib(optimized_native_cpu_ops_lib)
 else()
-    if(TARGET portable_ops_lib)
-        list(APPEND mobilemoe_link_libraries portable_ops_lib portable_kernels)
-        if(COMMAND executorch_target_link_options_shared_lib)
-            executorch_target_link_options_shared_lib(portable_ops_lib)
-        endif()
-    endif()
+    list(APPEND mobilemoe_link_libraries portable_ops_lib portable_kernels)
+    executorch_target_link_options_shared_lib(portable_ops_lib)
 endif()
 
 if(TARGET quantized_ops_lib)
-    list(APPEND mobilemoe_link_libraries quantized_ops_lib quantized_kernels)
-    if(COMMAND executorch_target_link_options_shared_lib)
+    list(APPEND mobilemoe_link_libraries quantized_kernels quantized_ops_lib)
+    get_target_property(_quantized_imported quantized_ops_lib IMPORTED)
+    if(NOT _quantized_imported)
         executorch_target_link_options_shared_lib(quantized_ops_lib)
     endif()
 endif()
 
 if(TARGET custom_ops)
+    executorch_target_link_options_shared_lib(custom_ops)
     list(APPEND mobilemoe_link_libraries custom_ops)
-    if(COMMAND executorch_target_link_options_shared_lib)
-        executorch_target_link_options_shared_lib(custom_ops)
-    endif()
 endif()
 
 if(TARGET torchao_ops_executorch)
+    executorch_target_link_options_shared_lib(torchao_ops_executorch)
     list(APPEND mobilemoe_link_libraries torchao_ops_executorch)
-    if(COMMAND executorch_target_link_options_shared_lib)
-        executorch_target_link_options_shared_lib(torchao_ops_executorch)
-    endif()
 endif()
 
 if(TARGET extension_threadpool)
@@ -76,19 +63,19 @@ if(TARGET cpuinfo)
 endif()
 
 if(TARGET xnnpack_backend)
-    list(APPEND mobilemoe_link_libraries
-        xnnpack_backend XNNPACK xnnpack-microkernels-prod)
+    set(xnnpack_backend_libs xnnpack_backend XNNPACK xnnpack-microkernels-prod)
     if(TARGET kleidiai)
-        list(APPEND mobilemoe_link_libraries kleidiai)
+        list(APPEND xnnpack_backend_libs kleidiai)
     endif()
-    if(COMMAND executorch_target_link_options_shared_lib)
-        executorch_target_link_options_shared_lib(xnnpack_backend)
-    endif()
+    list(APPEND mobilemoe_link_libraries ${xnnpack_backend_libs})
+    executorch_target_link_options_shared_lib(xnnpack_backend)
 endif()
 
-target_link_libraries(mobilemoe PRIVATE ${mobilemoe_link_libraries})
+if(ANDROID)
+    list(APPEND mobilemoe_link_libraries log)
+endif()
 
-find_library(android_log log REQUIRED)
-target_link_libraries(mobilemoe PRIVATE ${android_log})
+# The runner is static on Android; its dependencies are linked into this JNI .so.
+target_link_libraries(mobilemoe PRIVATE llama_runner ${mobilemoe_link_libraries})
 target_compile_options(mobilemoe PRIVATE -O3 -fvisibility=hidden -fvisibility-inlines-hidden)
 target_link_options(mobilemoe PRIVATE -Wl,--gc-sections -Wl,--exclude-libs,ALL)
