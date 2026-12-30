@@ -35,7 +35,6 @@ internal class MobileMoEEngine(
         maxNewTokens: Int,
         temperature: Float,
         onToken: (String) -> Unit,
-        allowAfterStop: Boolean = false,
     ): MobileMoEGenerationOutcome {
         if (stopRequested) return MobileMoEGenerationOutcome.STOPPED
         val currentHandle = handle
@@ -70,6 +69,7 @@ internal class MobileMoEEngine(
 
     // stop() must interrupt synchronized generate(), so it uses a separate lock.
     fun stop() {
+        stopRequested = true
         synchronized(handleLock) {
             val current = handle
             if (current != 0L) bridge.nativeStop(current)

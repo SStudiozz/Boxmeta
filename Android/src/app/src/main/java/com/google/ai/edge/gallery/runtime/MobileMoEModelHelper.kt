@@ -167,7 +167,12 @@ object MobileMoEModelHelper : LlmModelHelper {
                     val piece = synchronized(pendingTextLock) {
                         pendingText.toString().also { pendingText.setLength(0) }
                     }
-                    val visiblePiece = piece.replace("<|eot|>", "")
+                    val visiblePiece = piece
+                        .replace("<|eot|>", "")
+                        .replace("<|end_of_turn|>", "")
+                        .replace("<|im_end|>", "")
+                        .replace("<|endoftext|>", "")
+                        .replace("<|eos|>", "")
                     if (visiblePiece.isNotEmpty()) resultListener(visiblePiece, false, null)
                 }
             }
@@ -197,7 +202,6 @@ object MobileMoEModelHelper : LlmModelHelper {
                                     synchronized(pendingTextLock) { pendingText.append(piece) }
                                     outputSignal.trySend(Unit)
                                 },
-                                allowAfterStop = true,
                             )
                         }
                     } catch (continuationError: Throwable) {

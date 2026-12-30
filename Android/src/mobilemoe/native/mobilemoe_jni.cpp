@@ -249,7 +249,7 @@ Java_com_google_ai_edge_gallery_runtime_MobileMoEBridge_nativeGenerate(
                     "<|endoftext|>", "<|eos|>"
                 };
                 eosWindow += piece;
-                constexpr size_t longestEndMarker = 14;
+                constexpr size_t longestEndMarker = 16;
                 if (eosWindow.size() > longestEndMarker) {
                     eosWindow.erase(0, eosWindow.size() - longestEndMarker);
                 }
