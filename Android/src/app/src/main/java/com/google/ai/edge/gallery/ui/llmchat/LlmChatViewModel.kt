@@ -92,6 +92,11 @@ open class LlmChatViewModelBase() : ChatViewModel() {
     currentConversationId = conversationId
   }
 
+  fun startNewConversation() {
+    currentConversationId = null
+    _currentSystemPrompt.value = ""
+  }
+
   /**
    * Box: Look up the most recent conversation for a model (for auto-resume).
    */

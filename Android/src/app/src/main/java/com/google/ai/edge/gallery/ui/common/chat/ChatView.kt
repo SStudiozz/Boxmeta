@@ -153,10 +153,9 @@ fun ChatView(
       llmViewModel.setCurrentConversationId(convId)
       // Load the system prompt for this conversation so the config dialog shows it.
       val conv = llmViewModel.getConversationById(convId)
-      if (conv?.systemPrompt?.isNotEmpty() == true) {
-        llmViewModel.setCurrentSystemPrompt(conv.systemPrompt)
-      }
+      llmViewModel.setCurrentSystemPrompt(conv?.systemPrompt.orEmpty())
     } else {
+      llmViewModel.startNewConversation()
       Log.d(TAG, "No existing conversation for model ${selectedModel.name}, starting fresh")
     }
   }
