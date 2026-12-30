@@ -13,7 +13,7 @@ def compact_json(messages_json, query, cache_root, budget=4096):
     messages = json.loads(messages_json)
     system_messages = [m for m in messages if m.get("role") == "system"]
     turns = [m for m in messages if m.get("role") in ("user", "assistant", "tool")]
-    original_tokens = tokenizer.count_messages(messages)
+    original_tokens = tokenizer.count_messages(messages) + tokenizer.count(query or "") + 4
     if original_tokens <= budget or len(turns) < 2:
         return json.dumps(messages, ensure_ascii=False)
 
