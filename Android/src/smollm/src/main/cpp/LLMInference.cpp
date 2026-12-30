@@ -133,6 +133,13 @@ LLMInference::getContextSizeUsed() const {
 void
 LLMInference::startCompletion(const char *query) {
     if (!_storeChats) {
+        // This mode is single-turn: discard both the formatted buffer and the
+        // retained message strings so prior requests cannot leak into the prompt.
+        for (llama_chat_message &message : _messages) {
+            free(const_cast<char *>(message.role));
+            free(const_cast<char *>(message.content));
+        }
+        _messages.clear();
         _formattedMessages.clear();
         _formattedMessages = std::vector<char>(llama_n_ctx(_ctx));
     }
@@ -186,10 +193,11 @@ LLMInference::startCompletion(const char *query) {
         throw std::runtime_error("Prompt produced no tokens");
     }
 
-    // Existing chat history is already included in the formatted prompt. Continue
-    // positions after any tokens currently resident in the context.
-    _promptStartPosition =
-        llama_memory_seq_pos_max(llama_get_memory(_ctx), 0) + 1;
+    // The formatted prompt contains the complete retained chat history. Clear
+    // the previous KV state before prefill so that history is not appended twice.
+    // Prompt chunks then occupy contiguous positions starting at zero.
+    llama_memory_clear(llama_get_memory(_ctx), false);
+    _promptStartPosition = 0;
     _nextTokenPosition =
         _promptStartPosition + static_cast<llama_pos>(_promptTokens.size());
     _promptPrefillComplete = false;
