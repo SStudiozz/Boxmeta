@@ -46,9 +46,10 @@ LLMInference::loadModel(const char *model_path, float minP, float temperature, f
     llama_context_params ctx_params = llama_context_default_params();
     ctx_params.n_ctx = contextSize;
     // User-configurable prompt batch cap, bounded independently from n_ctx.
-    // Keep the native limit aligned with the imported-GGUF settings slider (32–2048).
-    const long safeBatchSize = std::max<long>(32L, std::min<long>(maxBatchSize, 2048L));
-    ctx_params.n_batch = static_cast<uint32_t>(std::min<long>(contextSize, safeBatchSize));
+    // Keep the native limit aligned with the imported-GGUF settings slider (32–4096).
+    const long safeBatchSize = std::max<long>(32L, std::min<long>(maxBatchSize, 4096L));
+    _nBatch = static_cast<uint32_t>(std::min<long>(contextSize, safeBatchSize));
+    ctx_params.n_batch = _nBatch;
     LOGi("llama batch size = %u (requested max = %d)", ctx_params.n_batch, maxBatchSize);
     ctx_params.n_threads = nThreads;
     ctx_params.no_perf = true;
@@ -57,6 +58,11 @@ LLMInference::loadModel(const char *model_path, float minP, float temperature, f
         LOGe("llama_new_context_with_model() returned null");
         throw std::runtime_error("llama_new_context_with_model() returned null");
     }
+
+    // Allocate one reusable batch at the configured capacity. Prompt prefill is
+    // split into chunks no larger than this capacity; decode remains one token.
+    _batch = new llama_batch();
+    *_batch = llama_batch_init(static_cast<int32_t>(_nBatch), 0, 1);
 
     llama_sampler_chain_params sampler_params = llama_sampler_chain_default_params();
     sampler_params.no_perf = true;
@@ -176,9 +182,19 @@ LLMInference::startCompletion(const char *query) {
         }
     }
 
-    _batch = new llama_batch();
-    _batch->token = _promptTokens.data();
-    _batch->n_tokens = _promptTokens.size();
+    if (_promptTokens.empty()) {
+        throw std::runtime_error("Prompt produced no tokens");
+    }
+
+    // Existing chat history is already included in the formatted prompt. Continue
+    // positions after any tokens currently resident in the context.
+    _promptStartPosition =
+        llama_memory_seq_pos_max(llama_get_memory(_ctx), 0) + 1;
+    _nextTokenPosition =
+        _promptStartPosition + static_cast<llama_pos>(_promptTokens.size());
+    _promptPrefillComplete = false;
+    _contextLimitReached = false;
+    common_batch_clear(*_batch);
 }
 
 bool
@@ -213,15 +229,53 @@ LLMInference::_isValidUtf8(const char *response) {
 
 std::string
 LLMInference::completionLoop() {
-    uint32_t contextSize = llama_n_ctx(_ctx);
-    _nCtxUsed = llama_memory_seq_pos_max(llama_get_memory(_ctx), 0) + 1;
-    if (_nCtxUsed + _batch->n_tokens > contextSize) {
-        throw std::runtime_error("context size reached");
+    const uint32_t contextSize = llama_n_ctx(_ctx);
+
+    if (_contextLimitReached) {
+        addChatMessage(_response.c_str(), "assistant");
+        _response.clear();
+        _cacheResponseTokens.clear();
+        return "[EOG]";
     }
 
-    auto start = ggml_time_us();
-    if (llama_decode(_ctx, *_batch) < 0) {
-        throw std::runtime_error("llama_decode() failed");
+    const auto start = ggml_time_us();
+    if (!_promptPrefillComplete) {
+        if (_promptStartPosition < 0 ||
+            static_cast<uint64_t>(_promptStartPosition) + _promptTokens.size() > contextSize) {
+            throw std::runtime_error("context size reached before prompt prefill");
+        }
+
+        // llama_decode accepts at most n_batch tokens. Explicit positions keep
+        // chunk boundaries contiguous, and only the final prompt token requests logits.
+        size_t offset = 0;
+        while (offset < _promptTokens.size()) {
+            common_batch_clear(*_batch);
+            const size_t chunkSize = std::min<size_t>(
+                _nBatch, _promptTokens.size() - offset);
+            for (size_t i = 0; i < chunkSize; ++i) {
+                const size_t promptIndex = offset + i;
+                common_batch_add(
+                    *_batch,
+                    _promptTokens[promptIndex],
+                    _promptStartPosition + static_cast<llama_pos>(promptIndex),
+                    {0},
+                    promptIndex + 1 == _promptTokens.size());
+            }
+            if (llama_decode(_ctx, *_batch) < 0) {
+                throw std::runtime_error("llama_decode() failed during prompt prefill");
+            }
+            offset += chunkSize;
+        }
+        _promptPrefillComplete = true;
+        _nCtxUsed = llama_memory_seq_pos_max(llama_get_memory(_ctx), 0) + 1;
+    } else {
+        if (_batch->n_tokens == 0) {
+            throw std::runtime_error("No token available for decode");
+        }
+        if (llama_decode(_ctx, *_batch) < 0) {
+            throw std::runtime_error("llama_decode() failed during token generation");
+        }
+        _nCtxUsed = llama_memory_seq_pos_max(llama_get_memory(_ctx), 0) + 1;
     }
 
     _currToken = llama_sampler_sample(_sampler, _ctx, -1);
@@ -255,8 +309,15 @@ LLMInference::completionLoop() {
     _responseNumTokens += 1;
     _cacheResponseTokens += piece;
 
-    _batch->token = &_currToken;
-    _batch->n_tokens = 1;
+    // Queue the sampled token for the next decode step. Do not exceed n_ctx;
+    // the sampled token can still be returned even when no further KV slot remains.
+    if (static_cast<uint32_t>(_nextTokenPosition) >= contextSize) {
+        _contextLimitReached = true;
+    } else {
+        common_batch_clear(*_batch);
+        common_batch_add(*_batch, _currToken, _nextTokenPosition, {0}, true);
+        ++_nextTokenPosition;
+    }
 
     if (_isValidUtf8(_cacheResponseTokens.c_str())) {
         _response += _cacheResponseTokens;
@@ -284,7 +345,10 @@ LLMInference::~LLMInference() {
     }
     if (_ctx) llama_free(_ctx);
     if (_model) llama_model_free(_model);
-    delete _batch;
+    if (_batch) {
+        llama_batch_free(*_batch);
+        delete _batch;
+    }
     if (_sampler) llama_sampler_free(_sampler);
 }
 
