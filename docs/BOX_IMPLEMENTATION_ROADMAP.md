@@ -34,6 +34,8 @@ Status: source cleanup committed; build/device verification still required. The 
 1. Separate llama.cpp context length from batch size (implemented: context remains unchanged).
 2. Expose a per-imported-GGUF maximum prompt batch setting (32–2048, default 512); benchmark the trade-off before tuning further.
 3. Add an optional Rust batch-policy static library behind `BOX_ENABLE_RUST_BATCH_POLICY`; the C++ fallback remains the default until Rust Android targets are installed and verified.
+
+The Rust slice is deliberately narrow: it validates and bounds the configured batch size, while llama.cpp remains the inference engine. To opt in, install Rust/Cargo and the matching Android target with `rustup target add aarch64-linux-android` (or the target matching the selected ABI), then configure CMake with `-DBOX_ENABLE_RUST_BATCH_POLICY=ON`. The default build does not require Rust and uses the equivalent C++ fallback. Rust cross-compilation has not yet been run in CI or on-device.
 3. Preserve GGUF mmap; do not enable mlock by default.
 4. Instrument actual PSS and generation throughput across context sizes.
 5. Add cache interfaces only after confirming the pinned engine exposes stable state serialization APIs.
@@ -106,4 +108,4 @@ Status: source cleanup committed; build/device verification still required. The 
 
 ## Current implementation boundary
 
-This phase removes Whisper and the unused Qualcomm/Google Tensor payloads, and records the remaining roadmap. No MobileMoE engine, sandbox runtime, supervisor, terminal, browser worker, artifact manager or Context Manager is claimed as implemented.
+This phase removes Whisper and the unused Qualcomm/Google Tensor payloads, adds a configurable batch-size control for imported GGUF models, and adds an optional Rust batch-policy library with a C++ fallback. The Rust build path is not yet compiled or enabled by default. No MobileMoE engine, sandbox runtime, supervisor, terminal, browser worker, artifact manager or Context Manager is claimed as implemented.
