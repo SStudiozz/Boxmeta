@@ -132,7 +132,7 @@ fun SettingsDialog(
   var showClearKvCacheDialog by remember { mutableStateOf(false) }
   var clearingKvCache by remember { mutableStateOf(false) }
   val settingsScope = rememberCoroutineScope()
-
+  LaunchedEffect(context) {\n    kvCacheStats = withContext(Dispatchers.IO) { KvCacheManager.getStats(context) }\n  }\n
   Dialog(onDismissRequest = onDismissed) {
     val focusManager = LocalFocusManager.current
     Card(
