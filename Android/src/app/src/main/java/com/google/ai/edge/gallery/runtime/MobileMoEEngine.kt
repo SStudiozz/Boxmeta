@@ -63,14 +63,25 @@ internal class MobileMoEEngine(
 
     // Clear this before launching a new request, never inside generate(), so a stop
     // tapped before its coroutine starts cannot be erased.
+    @Synchronized
     fun beginGeneration() {
-        stopRequested = false
+        synchronized(handleLock) {
+            val current = handle
+            // A stop can arrive just after native generation returned but before the
+            // UI's final callback. Consume that pending stop here, resetting the
+            // interrupted KV state before accepting a fresh user turn.
+            if (stopRequested && current != 0L) {
+                bridge.nativeReset(current)
+                firstTurn = true
+            }
+            stopRequested = false
+        }
     }
 
     // stop() must interrupt synchronized generate(), so it uses a separate lock.
     fun stop() {
-        stopRequested = true
         synchronized(handleLock) {
+            stopRequested = true
             val current = handle
             if (current != 0L) bridge.nativeStop(current)
         }
