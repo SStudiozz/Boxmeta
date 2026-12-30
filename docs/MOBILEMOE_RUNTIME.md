@@ -49,3 +49,28 @@ The S/M/L PTE weights are approximately 0.95 GB / 2.12 GB / 4.01 GB. The PTE fil
 - This runtime does not claim that a PTE model can run with the stock ExecuTorch AAR.
 - The custom JNI library is built for `arm64-v8a`; PTE initialization reports an explicit error on other ABIs.
 - A successful build verifies compilation and packaging, not performance or memory safety on every phone. Device inference and PSS/token-throughput measurements remain separate acceptance tests.
+ 
+
+## PTE KV persistence boundary
+
+The current MobileMoE integration keeps the ExecuTorch KV cache resident in the loaded
+runner between chat turns, but it does **not** persist that cache across app-process
+restarts. The pinned ExecuTorch 1.6.0 `TextLLMRunner` exposes `generate`, `prefill`,
+`reset`, and `stop`; its module, decoder, IO manager, and token position are private,
+and it has no generic KV snapshot/restore API. The generic Llama runner also uses an
+IO manager that expects the standard two-input model contract. Dumping arbitrary PTE
+module memory would not produce a stable or safe snapshot format.
+
+Real PTE KV persistence requires a matching model-export contract: the PTE must expose
+its KV tensors (or dedicated save/restore methods), the current token position, and any
+sliding-window/cache metadata, together with a versioned layout identity. The Android
+runtime can then serialize the exported state atomically and validate it before restore.
+Until such an export is supplied, the app deliberately avoids fake persistence by
+replaying the transcript and calling it a KV restore.
+
+## GGUF memory controls
+
+Imported GGUF models expose a configurable context size (256–8192 tokens, default
+2048). Requested context is capped to the context length declared by the GGUF. The
+prompt batch default is 256 (still user-adjustable up to 4096); this lowers default
+temporary prefill memory while retaining a larger user-selectable ceiling.

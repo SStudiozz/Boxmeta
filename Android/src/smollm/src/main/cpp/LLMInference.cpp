@@ -286,6 +286,7 @@ LLMInference::startCompletion(const char *query) {
     _promptNumTokens = 0;
     _response.clear();
     _cacheResponseTokens.clear();
+    _stopSequenceTail.clear();
     
     std::string queryString(query);
     if (queryString.find("<turn|") != std::string::npos || queryString.find("<start_of_turn>") != std::string::npos) {
@@ -631,23 +632,41 @@ LLMInference::completionLoop() {
     
     std::string piece = common_token_to_piece(_ctx, _currToken, true);
     
-    // Check for stop sequences in the cumulative response
+    // Search only the rolling suffix plus this token piece. The previous
+    // cumulative concatenation rescanned all generated text per token.
     static const std::vector<std::string> stop_sequences = {
         "<turn|", "<|turn_end|>", "<turn_end|>", "<start_of_turn>", "<end_of_turn>", "###", "System instruction:"
     };
+    static const size_t max_stop_length = []() {
+        size_t length = 0;
+        for (const auto& stop : stop_sequences) length = std::max(length, stop.size());
+        return length;
+    }();
 
-    std::string current_full = _response + _cacheResponseTokens + piece;
+    std::string stop_window = _stopSequenceTail;
+    stop_window += piece;
     for (const auto& stop : stop_sequences) {
-        if (current_full.find(stop) != std::string::npos) {
+        if (stop_window.find(stop) != std::string::npos) {
             is_eog = true;
             break;
         }
     }
 
     if (is_eog) {
-        addChatMessage(strdup(_response.data()), "assistant");
+        // addChatMessage() makes its own copy; strdup() leaked the intermediate.
+        addChatMessage(_response.c_str(), "assistant");
         _response.clear();
+        _cacheResponseTokens.clear();
+        _stopSequenceTail.clear();
         return "[EOG]";
+    }
+
+    const size_t keep = max_stop_length > 0 ? max_stop_length - 1 : 0;
+    if (stop_window.size() > keep) {
+        _stopSequenceTail.assign(stop_window.end() - static_cast<std::ptrdiff_t>(keep),
+                                  stop_window.end());
+    } else {
+        _stopSequenceTail = std::move(stop_window);
     }
 
     auto end = ggml_time_us();
@@ -684,6 +703,7 @@ LLMInference::stopCompletion() {
     }
     _response.clear();
     _cacheResponseTokens.clear();
+    _stopSequenceTail.clear();
     if (_storeChats) savePersistentCache();
 }
 

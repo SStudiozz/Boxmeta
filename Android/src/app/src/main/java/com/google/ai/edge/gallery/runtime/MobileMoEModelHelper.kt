@@ -17,7 +17,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.joinAll
 
 private const val TAG = "BoxMobileMoEModelHelper"
 
@@ -145,9 +144,16 @@ object MobileMoEModelHelper : LlmModelHelper {
 
         val scope = coroutineScope ?: CoroutineScope(Dispatchers.IO)
         scope.launch {
-            val tokenChannel = Channel<String>(Channel.UNLIMITED)
+            val pendingText = StringBuilder()
+            val pendingTextLock = Any()
+            // A conflated signal wakes the consumer; text stays in one accumulator,
+            // so the producer cannot build an unbounded queue of tiny token strings.
+            val outputSignal = Channel<Unit>(Channel.CONFLATED)
             val tokenConsumer = scope.launch(Dispatchers.Main.immediate) {
-                for (piece in tokenChannel) {
+                for (ignored in outputSignal) {
+                    val piece = synchronized(pendingTextLock) {
+                        pendingText.toString().also { pendingText.setLength(0) }
+                    }
                     val visiblePiece = piece.replace("<|eot|>", "")
                     if (visiblePiece.isNotEmpty()) resultListener(visiblePiece, false, null)
                 }
@@ -162,16 +168,19 @@ object MobileMoEModelHelper : LlmModelHelper {
 
                 withContext(Dispatchers.IO) {
                     engine.generate(input, maxTokens, temperature) { piece ->
-                        tokenChannel.trySend(piece)
+                        synchronized(pendingTextLock) { pendingText.append(piece) }
+                        outputSignal.trySend(Unit)
                     }
                 }
-                tokenChannel.close()
+                outputSignal.trySend(Unit)
+                outputSignal.close()
                 tokenConsumer.join()
                 withContext(Dispatchers.Main.immediate) {
                     resultListener("", true, null)
                 }
             } catch (cancelled: CancellationException) {
-                tokenChannel.close()
+                outputSignal.trySend(Unit)
+                outputSignal.close()
                 withContext(NonCancellable) { tokenConsumer.join() }
                 withContext(NonCancellable + Dispatchers.Main.immediate) {
                     resultListener("", true, null)
@@ -184,7 +193,7 @@ object MobileMoEModelHelper : LlmModelHelper {
                     onError(error.message ?: "MobileMoE inference failed")
                 }
             } finally {
-                tokenChannel.close()
+                outputSignal.close()
                 withContext(NonCancellable + Dispatchers.Main.immediate) {
                     cleanUpListener()
                 }

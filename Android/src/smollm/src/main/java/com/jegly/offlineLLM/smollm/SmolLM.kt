@@ -26,7 +26,7 @@ class SmolLM {
         val repeatPenalty: Float = 1.1f,
         val storeChats: Boolean = true,
         val contextSize: Long? = null,
-        val maxBatchSize: Int = 512,
+        val maxBatchSize: Int = 256,
         val chatTemplate: String? = null,
         val numThreads: Int = 2,
         val numThreadsBatch: Int = 6,
@@ -46,7 +46,15 @@ class SmolLM {
         withContext(Dispatchers.IO) {
             val ggufReader = GGUFReader()
             ggufReader.load(modelPath)
-            val modelContextSize = ggufReader.getContextSize() ?: DefaultParams.CONTEXT_SIZE
+            val modelContextSize = (ggufReader.getContextSize() ?: DefaultParams.CONTEXT_SIZE)
+                .coerceAtLeast(1L)
+            val requestedContextSize = params.contextSize
+                ?: minOf(modelContextSize, DefaultParams.CONTEXT_SIZE)
+            // Avoid allocating a needlessly large context when GGUF metadata
+            // advertises a much higher limit than the current mobile workload.
+            val effectiveContextSize = requestedContextSize.coerceIn(
+                minOf(32L, modelContextSize), modelContextSize
+            )
             val modelChatTemplate = ggufReader.getChatTemplate() ?: DefaultParams.CHAT_TEMPLATE
             cacheNamespace = params.persistentCacheNamespace
             nativePtr = loadModel(
@@ -57,7 +65,7 @@ class SmolLM {
                 params.topK,
                 params.repeatPenalty,
                 params.storeChats,
-                params.contextSize ?: modelContextSize,
+                effectiveContextSize,
                 params.maxBatchSize,
                 params.chatTemplate ?: modelChatTemplate,
                 params.numThreads,

@@ -3,6 +3,8 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
+#include <android/log.h>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -16,7 +18,9 @@
 namespace {
 
 using executorch::extension::llm::GenerationConfig;
+using executorch::extension::llm::Stats;
 using executorch::extension::llm::TextLLMRunner;
+using executorch::extension::llm::stats_to_json_string;
 
 struct MobileMoEHandle {
     std::unique_ptr<TextLLMRunner> runner;
@@ -207,17 +211,41 @@ Java_com_google_ai_edge_gallery_runtime_MobileMoEBridge_nativeGenerate(
         config.max_new_tokens = maxNewTokens;
         config.temperature = std::clamp(static_cast<float>(temperature), 0.0f, 1.0f);
 
+        // Coalesce pieces into fewer JNI crossings, with a 33 ms flush ceiling.
+        std::string pendingPiece;
+        size_t pendingPieceCount = 0;
+        auto lastCallbackFlush = std::chrono::steady_clock::now();
+        auto flushPending = [&]() {
+            if (pendingPiece.empty() || env->ExceptionCheck()) return;
+            jstring javaPiece = toJava(env, pendingPiece);
+            if (javaPiece != nullptr) {
+                env->CallVoidMethod(callback, onToken, javaPiece);
+                env->DeleteLocalRef(javaPiece);
+            }
+            pendingPiece.clear();
+            pendingPieceCount = 0;
+            lastCallbackFlush = std::chrono::steady_clock::now();
+        };
+
         const auto error = handle->runner->generate(
             input, config,
-            [env, callback, onToken](const std::string& piece) {
+            [&](const std::string& piece) {
                 if (piece.empty() || env->ExceptionCheck()) return;
-                jstring javaPiece = toJava(env, piece);
-                if (javaPiece != nullptr) {
-                    env->CallVoidMethod(callback, onToken, javaPiece);
-                    env->DeleteLocalRef(javaPiece);
+                pendingPiece += piece;
+                ++pendingPieceCount;
+                const auto now = std::chrono::steady_clock::now();
+                if (pendingPieceCount >= 4 ||
+                    now - lastCallbackFlush >= std::chrono::milliseconds(33)) {
+                    flushPending();
                 }
+            },
+            [](const Stats& stats) {
+                const std::string summary = stats_to_json_string(stats);
+                __android_log_print(ANDROID_LOG_INFO, "BoxMobileMoE",
+                                    "PTE inference metrics: %s", summary.c_str());
             });
 
+        flushPending();
         if (env->ExceptionCheck()) return -1;
         if (handle->stopRequested.exchange(false)) {
             // A stopped turn may have only partially advanced the KV cache.

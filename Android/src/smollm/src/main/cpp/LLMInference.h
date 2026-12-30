@@ -41,6 +41,8 @@ private:
     std::vector<llama_token> _kvTokens;
     std::string _response;
     std::string _cacheResponseTokens;
+    // Rolling suffix detects stop markers spanning token-piece boundaries.
+    std::string _stopSequenceTail;
     const char *_chatTemplate = nullptr;
     bool _storeChats = true;
     std::string _assistantRole = "assistant";
