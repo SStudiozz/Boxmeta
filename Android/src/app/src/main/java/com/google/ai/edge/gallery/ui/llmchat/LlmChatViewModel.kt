@@ -49,6 +49,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import org.json.JSONArray
+import org.json.JSONObject
 
 private const val TAG = "AGLlmChatViewModel"
 
@@ -118,52 +120,29 @@ open class LlmChatViewModelBase() : ChatViewModel() {
   /**
    * Box: Persist a user message to the encrypted database.
    */
-  private fun persistUserMessage(model: Model, content: String) {
-    val repo = chatRepository ?: return
-    Log.d(TAG, "Attempting to persist user message for model: ${model.name}")
-    viewModelScope.launch(Dispatchers.IO) {
-      try {
-        // Use Mutex to ensure thread-safe conversation creation
-        conversationMutex.withLock {
-          // Get or create conversation ID
-          val convId = if (currentConversationId == null) {
-            Log.d(TAG, "Creating new conversation for model: ${model.name}")
-            val conv = repo.createConversation(
-              title = content.take(50),
-              taskType = "llm_chat",
-              modelName = model.name,
-              systemPrompt = _currentSystemPrompt.value,
-            )
-            currentConversationId = conv.id
-            Log.d(TAG, "Created conversation with ID: ${conv.id}")
-            conv.id
-          } else {
-            currentConversationId!!
-          }
-          
-          // Now save the message with the guaranteed conversation ID
-          try {
-            repo.saveMessage(
-              conversationId = convId,
-              role = "user",
-              content = SecurityUtils.sanitizePrompt(content),
-            )
-            Log.d(TAG, "Successfully persisted user message to conversation: $convId")
-          } catch (fkException: android.database.sqlite.SQLiteConstraintException) {
-            Log.w(TAG, "Foreign key constraint failed, conversation might not be committed yet. Retrying...", fkException)
-            // Retry after a short delay to ensure conversation is committed
-            kotlinx.coroutines.delay(100)
-            repo.saveMessage(
-              conversationId = convId,
-              role = "user",
-              content = SecurityUtils.sanitizePrompt(content),
-            )
-            Log.d(TAG, "Successfully persisted user message to conversation on retry: $convId")
-          }
+  private suspend fun persistUserMessage(model: Model, content: String): String? {
+    val repo = chatRepository
+    return try {
+      conversationMutex.withLock {
+        val convId = currentConversationId ?: repo.createConversation(
+          title = content.take(50),
+          taskType = "llm_chat",
+          modelName = model.name,
+          systemPrompt = _currentSystemPrompt.value,
+        ).id.also { currentConversationId = it }
+        val safeContent = SecurityUtils.sanitizePrompt(content)
+        try {
+          repo.saveMessage(conversationId = convId, role = "user", content = safeContent)
+        } catch (fkException: android.database.sqlite.SQLiteConstraintException) {
+          Log.w(TAG, "Conversation write raced its creation; retrying", fkException)
+          delay(100)
+          repo.saveMessage(conversationId = convId, role = "user", content = safeContent)
         }
-      } catch (e: Exception) {
-        Log.e(TAG, "Failed to persist user message", e)
+        convId
       }
+    } catch (exception: Exception) {
+      Log.e(TAG, "Failed to persist user message", exception)
+      currentConversationId
     }
   }
 
@@ -225,10 +204,31 @@ open class LlmChatViewModelBase() : ChatViewModel() {
       setInProgress(true)
       setPreparing(true)
 
-      // Box: Persist user message to encrypted DB
-      if (input.isNotEmpty()) {
+      // Persist the user turn first so its native KV snapshot has a stable chat ID.
+      val cacheSessionId = if (input.isNotEmpty()) {
         persistUserMessage(model, input)
+      } else {
+        currentConversationId
       }
+      val historyTexts = _uiState.value.messagesByModel[model.name]
+        .orEmpty()
+        .filterIsInstance<ChatMessageText>()
+      val priorHistory = if (
+        historyTexts.lastOrNull()?.let { it.side == ChatSide.USER && it.content == input } == true
+      ) historyTexts.dropLast(1) else historyTexts
+      val cacheHistoryJson = JSONArray().apply {
+        val systemPrompt = _currentSystemPrompt.value
+        if (systemPrompt.isNotBlank()) {
+          put(JSONObject().put("role", "system").put("content", systemPrompt))
+        }
+        priorHistory.forEach { message ->
+          put(
+            JSONObject()
+              .put("role", if (message.side == ChatSide.USER) "user" else "assistant")
+              .put("content", message.content)
+          )
+        }
+      }.toString()
 
       // Loading.
       addMessage(model = model, message = ChatMessageLoading(accelerator = accelerator))
@@ -387,7 +387,12 @@ open class LlmChatViewModelBase() : ChatViewModel() {
         val enableThinking =
           allowThinking &&
             model.getBooleanConfigValue(key = ConfigKeys.ENABLE_THINKING, defaultValue = false)
-        val extraContext = if (enableThinking) mapOf("enable_thinking" to "true") else null
+        val extraContext = mutableMapOf<String, String>()
+        if (enableThinking) extraContext["enable_thinking"] = "true"
+        if (!cacheSessionId.isNullOrBlank()) {
+          extraContext["kv_cache_session_id"] = cacheSessionId
+          extraContext["kv_cache_history"] = cacheHistoryJson
+        }
 
         model.runtimeHelper.runInference(
           model = model,

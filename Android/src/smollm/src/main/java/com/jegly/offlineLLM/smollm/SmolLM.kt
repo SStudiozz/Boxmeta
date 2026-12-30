@@ -80,6 +80,7 @@ class SmolLM {
         val numThreads: Int = 4,
         val useMmap: Boolean = true,
         val useMlock: Boolean = false,
+        val cacheDirectory: String? = null,
     )
 
     object DefaultParams {
@@ -108,6 +109,7 @@ class SmolLM {
                 params.numThreads,
                 params.useMmap,
                 params.useMlock,
+                params.cacheDirectory ?: "",
             )
         }
 
@@ -118,6 +120,16 @@ class SmolLM {
     fun addChatMessage(role: String, message: String) {
         verifyHandle()
         addChatMessage(nativePtr, message, role)
+    }
+
+    fun setConversationState(sessionId: String?, messages: List<Pair<String, String>>) {
+        verifyHandle()
+        setConversationState(
+            nativePtr,
+            sessionId ?: "",
+            messages.map { it.first }.toTypedArray(),
+            messages.map { it.second }.toTypedArray(),
+        )
     }
 
     fun addUserMessage(message: String) {
@@ -187,10 +199,14 @@ class SmolLM {
     private external fun loadModel(
         modelPath: String, minP: Float, temperature: Float, topP: Float, topK: Int,
         repeatPenalty: Float, storeChats: Boolean, contextSize: Long, maxBatchSize: Int,
-        chatTemplate: String, nThreads: Int, useMmap: Boolean, useMlock: Boolean
+        chatTemplate: String, nThreads: Int, useMmap: Boolean, useMlock: Boolean,
+        cacheDirectory: String
     ): Long
 
     private external fun addChatMessage(modelPtr: Long, message: String, role: String)
+    private external fun setConversationState(
+        modelPtr: Long, sessionId: String, roles: Array<String>, contents: Array<String>
+    )
     private external fun getResponseGenerationSpeed(modelPtr: Long): Float
     private external fun getContextSizeUsed(modelPtr: Long): Int
     private external fun close(modelPtr: Long)

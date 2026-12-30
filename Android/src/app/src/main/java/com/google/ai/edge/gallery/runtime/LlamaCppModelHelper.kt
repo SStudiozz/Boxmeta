@@ -3,6 +3,8 @@ package com.google.ai.edge.gallery.runtime
 import android.content.Context
 import android.graphics.Bitmap
 import android.util.Log
+import java.io.File
+import org.json.JSONArray
 import com.google.ai.edge.gallery.data.ConfigKeys
 import com.google.ai.edge.gallery.data.DEFAULT_TEMPERATURE
 import com.google.ai.edge.gallery.data.DEFAULT_TOPK
@@ -57,6 +59,7 @@ object LlamaCppModelHelper : LlmModelHelper {
             topK = topK,
             maxBatchSize = maxBatchSize,
             numThreads = Runtime.getRuntime().availableProcessors().coerceAtMost(8),
+            cacheDirectory = File(context.noBackupFilesDir, "kv-cache").absolutePath,
         )
 
         engine.loadModel(
@@ -129,6 +132,24 @@ object LlamaCppModelHelper : LlmModelHelper {
         val engine = engines[model.name]
         if (engine == null || !engine.isModelLoaded.get()) {
             onError("llama.cpp engine not initialized for ${model.name}")
+            return
+        }
+
+        // Rebuild the prompt history from the selected chat and select its KV snapshot.
+        try {
+            val sessionId = extraContext?.get("kv_cache_session_id")
+            val historyJson = extraContext?.get("kv_cache_history")
+            val history = mutableListOf<Pair<String, String>>()
+            if (!historyJson.isNullOrBlank()) {
+                val array = JSONArray(historyJson)
+                for (index in 0 until array.length()) {
+                    val item = array.getJSONObject(index)
+                    history.add(item.getString("role") to item.getString("content"))
+                }
+            }
+            engine.setConversationState(sessionId, history)
+        } catch (exception: Exception) {
+            onError("Unable to prepare persistent KV cache: " + (exception.message ?: "invalid history"))
             return
         }
 

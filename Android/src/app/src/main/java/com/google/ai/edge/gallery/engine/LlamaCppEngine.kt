@@ -257,6 +257,10 @@ class LlamaCppEngine {
         return cleaned.trim()
     }
 
+    fun setConversationState(sessionId: String?, messages: List<Pair<String, String>>) {
+        if (isModelLoaded.get()) instance.setConversationState(sessionId, messages)
+    }
+
     fun stopGeneration() {
         stateLock.withLock {
             generationJob?.cancel()
