@@ -1274,6 +1274,20 @@ constructor(
         .toMutableList()
     if (info.fileName.endsWith(".pte", ignoreCase = true)) {
       configs.removeAll { it.key == ConfigKeys.TOPK || it.key == ConfigKeys.TOPP }
+      val temperatureConfig = configs.firstOrNull { it.key == ConfigKeys.TEMPERATURE }
+      if (temperatureConfig is NumberSliderConfig) {
+        configs.remove(temperatureConfig)
+        configs.add(
+          NumberSliderConfig(
+            key = ConfigKeys.TEMPERATURE,
+            sliderMin = 0f,
+            sliderMax = 1f,
+            defaultValue = temperatureConfig.defaultValue.toString().toFloatOrNull()
+              ?.coerceIn(0f, 1f) ?: DEFAULT_TEMPERATURE,
+            valueType = ValueType.FLOAT,
+          )
+        )
+      }
     }
     // Only imported GGUF models use this llama.cpp-specific tuning option.
     if (info.fileName.endsWith(".gguf", ignoreCase = true)) {
