@@ -462,7 +462,14 @@ fun GlobalModelManager(
         onDone = { rawInfo ->
           val info =
             if (rawInfo.fileName.endsWith(".pte", ignoreCase = true)) {
-              rawInfo.toBuilder().setFileName("MobileMoE-${rawInfo.fileSize}.pte").build()
+              rawInfo.toBuilder().setFileName(
+                when {
+                  rawInfo.fileSize in (850L * 1024 * 1024)..(1200L * 1024 * 1024) -> "MobileMoE-S.pte"
+                  rawInfo.fileSize in (1800L * 1024 * 1024)..(2600L * 1024 * 1024) -> "MobileMoE-M.pte"
+                  rawInfo.fileSize in (3500L * 1024 * 1024)..(4500L * 1024 * 1024) -> "MobileMoE-L.pte"
+                  else -> "MobileMoE-${rawInfo.fileSize / (1024 * 1024)}MB.pte"
+                }
+              ).build()
             } else {
               rawInfo
             }
