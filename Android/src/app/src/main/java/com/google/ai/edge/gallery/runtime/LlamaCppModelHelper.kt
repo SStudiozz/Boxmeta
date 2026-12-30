@@ -59,7 +59,9 @@ object LlamaCppModelHelper : LlmModelHelper {
             topK = topK,
             maxBatchSize = maxBatchSize,
             numThreads = Runtime.getRuntime().availableProcessors().coerceAtMost(8),
-            cacheDirectory = if (KvCacheManager.isEnabled(context)) {\n                File(context.noBackupFilesDir, "kv-cache").absolutePath\n            } else null,
+            cacheDirectory = if (KvCacheManager.isEnabled(context)) {
+                File(context.noBackupFilesDir, "kv-cache").absolutePath
+            } else null,
         )
 
         engine.loadModel(
