@@ -84,7 +84,7 @@ Java_com_google_ai_edge_gallery_runtime_MobileMoEBridge_nativeCreate(
     }
 }
 
-extern "C" JNIEXPORT jboolean JNICALL
+extern "C" JNIEXPORT jint JNICALL
 Java_com_google_ai_edge_gallery_runtime_MobileMoEBridge_nativeGenerate(
     JNIEnv* env, jobject, jlong pointer, jstring prompt, jint maxNewTokens,
     jfloat temperature, jobject callback) {
