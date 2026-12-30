@@ -33,8 +33,10 @@ object MobileMoEModelHelper : LlmModelHelper {
         val scope = coroutineScope ?: CoroutineScope(Dispatchers.IO)
         scope.launch {
             try {
-                require(Build.SUPPORTED_ABIS.contains("arm64-v8a")) {
-                    "MobileMoE PTE models currently require an ARM64 Android device"
+                require(
+                    android.os.Process.is64Bit() && Build.SUPPORTED_ABIS.contains("arm64-v8a")
+                ) {
+                    "MobileMoE PTE models currently require a 64-bit ARM64 Android app and device"
                 }
                 require(!supportImage && !supportAudio) {
                     "MobileMoE currently supports text-only input"
