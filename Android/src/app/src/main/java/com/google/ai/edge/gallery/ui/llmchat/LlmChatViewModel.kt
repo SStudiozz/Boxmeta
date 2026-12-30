@@ -29,6 +29,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import com.google.ai.edge.gallery.runtime.runtimeHelper
 import com.google.ai.edge.gallery.runtime.LlamaCppModelHelper
+import com.google.ai.edge.gallery.ui.llmchat.CceSettings
 import com.box.gallery.GalleryApplication
 import com.google.ai.edge.gallery.security.SecurityUtils
 import com.google.ai.edge.gallery.ui.common.chat.ChatMessageAudioClip
@@ -41,6 +42,7 @@ import com.google.ai.edge.gallery.ui.common.chat.ChatMessageWarning
 import com.google.ai.edge.gallery.ui.common.chat.ChatSide
 import com.google.ai.edge.gallery.ui.common.chat.ChatViewModel
 import com.google.ai.edge.gallery.ui.modelmanager.ModelManagerViewModel
+import com.google.ai.edge.litertlm.Content
 import com.google.ai.edge.litertlm.Contents
 import com.google.ai.edge.litertlm.ExperimentalApi
 import com.google.ai.edge.litertlm.ToolProvider
@@ -237,10 +239,51 @@ open class LlmChatViewModelBase() : ChatViewModel() {
         }
       }.toString()
 
-      // CCE compacts GGUF prompt history when its token budget is exceeded.
-      if (model.runtimeHelper === LlamaCppModelHelper && priorHistory.isNotEmpty()) {
+      // CCE applies a user-selected token threshold to every text-chat runtime.
+      // GGUF receives compacted history through its KV-cache context; LiteRT and
+      // PTE are reset and receive a compacted transcript in the next user prompt.
+      var inferenceInput = input
+      if (priorHistory.isNotEmpty()) {
         try {
-          cacheHistoryJson = CceCompactor.compact(GalleryApplication.appContext, cacheHistoryJson, input)
+          val threshold = CceSettings.getTokenThreshold(GalleryApplication.appContext)
+          val compactedJson = CceCompactor.compact(
+            GalleryApplication.appContext, cacheHistoryJson, input, threshold
+          )
+          if (model.runtimeHelper === LlamaCppModelHelper) {
+            cacheHistoryJson = compactedJson
+          } else if (compactedJson != cacheHistoryJson) {
+            val compactedMessages = JSONArray(compactedJson)
+            var compactedSystemPrompt = ""
+            val transcript = StringBuilder()
+            for (index in 0 until compactedMessages.length()) {
+              val message = compactedMessages.optJSONObject(index) ?: continue
+              val role = message.optString("role")
+              val content = message.optString("content")
+              if (role == "system") {
+                compactedSystemPrompt = content
+              } else if (content.isNotBlank()) {
+                val speaker = when (role) {
+                  "assistant" -> "Assistant"
+                  "tool" -> "Tool"
+                  else -> "User"
+                }
+                transcript.append(speaker).append(": ").append(content).append("\\n\\n")
+              }
+            }
+            val systemInstruction = compactedSystemPrompt.ifBlank { _currentSystemPrompt.value }
+            model.runtimeHelper.resetConversation(
+              model = model,
+              supportImage = images.isNotEmpty(),
+              supportAudio = audioMessages.isNotEmpty(),
+              systemInstruction = if (systemInstruction.isBlank()) null
+                else Contents.of(Content.Text(systemInstruction)),
+            )
+            inferenceInput =
+              "Earlier conversation context (compressed):\\n" +
+                transcript.toString().trim() +
+                "\\n\\nCurrent user message:\\n" + input
+            Log.i(TAG, "CCE compacted ${model.name} history at $threshold tokens")
+          }
         } catch (e: Exception) {
           Log.w(TAG, "CCE compaction failed; retaining original history", e)
         }
@@ -412,7 +455,7 @@ open class LlmChatViewModelBase() : ChatViewModel() {
 
         model.runtimeHelper.runInference(
           model = model,
-          input = input,
+          input = inferenceInput,
           images = images,
           audioClips = audioClips,
           resultListener = resultListener,
