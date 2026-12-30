@@ -37,6 +37,9 @@ android {
     applicationId = "com.box.gallery"
     minSdk = 35
     targetSdk = 37
+    ndk {
+      abiFilters += listOf("arm64-v8a")
+    }
     versionCode = 26
     versionName = "1.0.12"
 
