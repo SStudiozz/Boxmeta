@@ -242,24 +242,9 @@ if make_talloc.count(needle) != 1:
 make_talloc_path.write_text(make_talloc.replace(needle, diagnostic, 1))
 PY
 
-# Preserve the original exception traceback. Match the raise statement itself
-# rather than assuming a particular indentation or except-clause formatting.
-python3 - "$TALLOC_DIR/buildtools/wafsamba/samba_conftests.py" <<'PY'
-from pathlib import Path
-import sys
-
-path = Path(sys.argv[1])
-source = path.read_text()
-needle = """raise Errors.WafError('Unexpected error running "%s"' % (cmd))"""
-if source.count(needle) != 1:
-    raise SystemExit("Could not find the exact Samba generic error raise.")
-source = source.replace(
-    needle,
-    "import traceback; traceback.print_exc(); " + needle,
-)
-path.write_text(source)
-PY
-
+# Do not rewrite Samba's exception handler: its source is transformed by
+# lib2to3, making exact-text instrumentation brittle. Keep Waf's native error
+# output and the compiler argv trace above for diagnosis.
 # Capture the Python caller stack for the malformed compiler invocation.
 # sitecustomize is auto-loaded by the Python interpreter used by legacy Waf.
 TRACE_PY_DIR="$WORK_DIR/trace-python"
