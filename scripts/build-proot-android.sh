@@ -249,15 +249,19 @@ source = path.read_text()
 pattern = re.compile(
     r'(?m)^([ \\t]*)except:\\n([ \\t]*)raise Errors\\.WafError\\(\'Unexpected error running "%s"\' % \\(cmd\\)\\)'
 )
-replacement = (
-    r"\\1except:\\n"
-    r"\\2import sys, traceback\\n"
-    r"\\2_exc_type, _exc_value, _exc_tb = sys.exc_info()\\n"
-    r"\\2print('BOXMETA_STANDARD_LIBPATH_EXCEPTION=%s: %r' % (_exc_type.__name__, _exc_value), flush=True)\\n"
-    r"\\2traceback.print_exc()\\n"
-    r"\\2raise Errors.WafError('Unexpected error running %s: %r' % (cmd, _exc_value))"
-)
-source, count = pattern.subn(replacement, source, count=1)
+
+def expose_exception(match):
+    outer, inner = match.groups()
+    return "\\n".join((
+        outer + "except:",
+        inner + "import sys, traceback",
+        inner + "_exc_type, _exc_value, _exc_tb = sys.exc_info()",
+        inner + "print('BOXMETA_STANDARD_LIBPATH_EXCEPTION=%s: %r' % (_exc_type.__name__, _exc_value), flush=True)",
+        inner + "traceback.print_exc()",
+        inner + "raise Errors.WafError('Unexpected error running %s: %r' % (cmd, _exc_value))",
+    ))
+
+source, count = pattern.subn(expose_exception, source, count=1)
 if count != 1:
     raise SystemExit("Could not instrument CHECK_STANDARD_LIBPATH's generic exception handler.")
 path.write_text(source)
