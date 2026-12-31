@@ -66,7 +66,7 @@ internal object LinuxSandboxManager {
   private const val MAX_BROWSER_RAM_EXTRA_MIB = 2048
   private const val MAX_BROWSER_SWAP_EXTRA_MIB = 4096
   private const val MAX_BROWSER_STORAGE_MIB = 4096
-  private const val TOOLS_VERSION = "alpine-$ALPINE_VERSION-box-tools-3"
+  private const val TOOLS_VERSION = "alpine-$ALPINE_VERSION-box-tools-4"
   private const val SHELL_EOF = "\u0000BOXMETA_SHELL_EOF"
   private data class ShellSession(
     val process: Process,
@@ -798,12 +798,12 @@ internal object LinuxSandboxManager {
       return "Alpine Linux $ALPINE_VERSION and the built-in toolset are already installed."
     }
     ensureWorkspaceScaffold(context)
-    val command = "apk add --no-cache python3 py3-pip py3-beautifulsoup4 py3-lxml ffmpeg git curl wget jq bash coreutils findutils grep sed gawk tar gzip xz zip unzip nano less file tree procps htop openssl ca-certificates w3m util-linux-misc"
+    val command = "apk add --no-cache python3 py3-pip py3-beautifulsoup4 py3-lxml py3-requests py3-aiohttp py3-pytest ffmpeg git curl wget jq bash coreutils findutils grep sed gawk tar gzip xz zip unzip nano less file tree procps htop openssl ca-certificates w3m util-linux-misc"
     val result = runCommand(context, command)
     if (result.startsWith("Exit code: 0")) {
       marker.writeText(TOOLS_VERSION)
       synchronized(commandLock) { closeShellLocked() }
-      return "Alpine Linux $ALPINE_VERSION ready. Installed Python 3, pip, BeautifulSoup, lxml, FFmpeg, Git, taskset and utilities."
+      return "Alpine Linux $ALPINE_VERSION ready. Installed Python 3, pip, BeautifulSoup, lxml, requests, aiohttp, pytest, FFmpeg, Git, taskset and utilities."
     }
     return "Alpine is installed, but built-in tools could not be installed. Connect to the internet and run: $command\n$result"
   }

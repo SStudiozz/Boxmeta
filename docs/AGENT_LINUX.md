@@ -9,7 +9,7 @@ under Boxmeta's Android app UID.
 ## Install and use
 
 Open Agent → Linux → Install Alpine. The first-time setup verifies the Alpine
-minirootfs SHA-256, then installs Python 3, pip, BeautifulSoup, lxml, FFmpeg, Git, curl, wget, jq,
+minirootfs SHA-256, then installs Python 3, pip, BeautifulSoup, lxml, requests, aiohttp, pytest, FFmpeg, Git, curl, wget, jq,
 Bash, coreutils, findutils, grep, sed, gawk, tar, gzip, xz, zip, unzip, nano,
 less, file, tree, procps, htop, OpenSSL, CA certificates, w3m and util-linux
 taskset. Use Update / repair Linux tools after an app update to refresh packages
