@@ -108,6 +108,14 @@ options, options_count = re.subn(
 )
 if options_count != 1:
     raise SystemExit("Could not patch legacy Waf JOBS environment value.")
+options, guard_count = re.subn(
+    r"(?m)^([ \t]*)Utils\.python_24_guard\(\)$",
+    lambda m: m.group(1) + "# Python-2-only Waf runtime guard; sources were converted for Python 3.11.\n" + m.group(1) + "pass",
+    options,
+    count=1,
+)
+if guard_count != 1:
+    raise SystemExit("Could not disable the obsolete Python 2 Waf runtime guard.")
 options_path.write_text(options)
 PY
 
