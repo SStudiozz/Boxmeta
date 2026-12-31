@@ -106,10 +106,12 @@ internal fun LinuxTerminalDialog(
         Button(onClick = onChooseWorkspace, enabled = !busy) {
           Text("Choose workspace folder")
         }
-        if (!installed) {
-          Button(onClick = onInstall, enabled = !busy) {
-            Text(if (busy) "Installing…" else "Install Alpine (about 4 MB download)")
-          }
+        Button(onClick = onInstall, enabled = !busy) {
+          Text(
+            if (busy) "Setting up…"
+            else if (installed) "Update / repair Linux tools"
+            else "Install Alpine (about 4 MB download)"
+          )
         }
         OutlinedTextField(
           value = command,

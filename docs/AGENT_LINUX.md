@@ -12,7 +12,8 @@ Open Agent → Linux → Install Alpine. The first-time setup verifies the Alpin
 minirootfs SHA-256, then installs Python 3, pip, FFmpeg, Git, curl, wget, jq,
 Bash, coreutils, findutils, grep, sed, gawk, tar, gzip, xz, zip, unzip, nano,
 less, file, tree, procps, htop, OpenSSL, CA certificates, w3m and util-linux
-taskset. Agent commands require explicit user approval.
+taskset. Use Update / repair Linux tools after an app update to refresh packages
+inside an existing rootfs. Agent commands require explicit user approval.
 
 ## Workspace, README and memory
 

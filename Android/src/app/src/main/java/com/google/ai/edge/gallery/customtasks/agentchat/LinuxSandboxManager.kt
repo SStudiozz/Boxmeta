@@ -353,6 +353,7 @@ internal object LinuxSandboxManager {
       check(localWorkspace.exists() || localWorkspace.mkdirs()) {
         "Cannot create the Linux workspace directory."
       }
+      refreshBoxmetaCommand(context)
       syncWorkspaceFromTree(context)
       ensureWorkspaceScaffold(context)
       val usedBytes = directoryBytesWithoutFollowingLinks(localWorkspace)
@@ -466,6 +467,15 @@ internal object LinuxSandboxManager {
     }
   }
 
+
+  private fun refreshBoxmetaCommand(context: Context) {
+    val helper = File(rootFs(context), "usr/local/bin/boxmeta")
+    check(helper.parentFile?.exists() == true || helper.parentFile?.mkdirs() == true) {
+      "Cannot prepare the Boxmeta Linux helper."
+    }
+    helper.writeText(BOXMETA_COMMANDS)
+    helper.setExecutable(true, false)
+  }
 
   private fun installBuiltinTools(context: Context): String {
     val marker = File(base(context), ".tools-installed")
@@ -632,7 +642,13 @@ internal object LinuxSandboxManager {
       val fields = stat.substringAfterLast(')', "").trim().split(Regex("\\s+"))
       val parentPid = fields.getOrNull(1)?.toIntOrNull() ?: return@forEach
       val rssKb = runCatching {
-        File(entry, "status").useLines { lines ->
+        val proportionalKb = runCatching {
+          File(entry, "smaps_rollup").useLines { lines ->
+            lines.firstOrNull { it.startsWith("Pss:") }
+              ?.substringAfter(':')?.trim()?.substringBefore(' ')?.toLongOrNull()
+          }
+        }.getOrNull()
+        proportionalKb ?: File(entry, "status").useLines { lines ->
           lines.firstOrNull { it.startsWith("VmRSS:") }
             ?.substringAfter(':')?.trim()?.substringBefore(' ')?.toLongOrNull() ?: 0L
         }
