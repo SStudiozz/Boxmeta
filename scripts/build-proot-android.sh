@@ -247,12 +247,12 @@ import sys
 path = Path(sys.argv[1])
 source = path.read_text()
 pattern = re.compile(
-    r'(?m)^([ \\t]*)except:\\n([ \\t]*)raise Errors\\.WafError\\(\'Unexpected error running "%s"\' % \\(cmd\\)\\)'
+    r'(?m)^([ \t]*)except:\n([ \t]*)raise Errors\.WafError\(\'Unexpected error running "%s"\' % \(cmd\)\)'
 )
 
 def expose_exception(match):
     outer, inner = match.groups()
-    return "\\n".join((
+    return "\n".join((
         outer + "except:",
         inner + "import sys, traceback",
         inner + "_exc_type, _exc_value, _exc_tb = sys.exc_info()",
