@@ -43,6 +43,29 @@ mapfile -d '' LEGACY_PY_FILES < <(
 )
 python3 -m lib2to3 -x import -w -n "$TALLOC_DIR/buildtools/bin/waf" "${LEGACY_PY_FILES[@]}"
 
+
+# The bundled Waf 1.x compiler autodetector probes every compiler family.
+# Its Sun Studio detector invokes Clang with the Sun-only "-flags" option.
+# This build is pinned to the Android NDK, so disable only that irrelevant
+# detector and let Waf continue to the Clang/GCC-compatible compiler checks.
+python3 - "$TALLOC_DIR/third_party/waf/wafadmin/Tools/suncc.py" <<'PY'
+from pathlib import Path
+import re
+import sys
+
+path = Path(sys.argv[1])
+source = path.read_text()
+source, count = re.subn(
+    r"(?ms)^def find_scc\\(conf\\):\\n.*?(?=^def \\w+\\(|\\Z)",
+    "def find_scc(conf):\\n    # Sun Studio is not an Android NDK compiler.\\n    return\\n\\n",
+    source,
+    count=1,
+)
+if count != 1:
+    raise SystemExit("Could not disable the legacy Sun Studio compiler probe.")
+path.write_text(source)
+PY
+
 # Waf loads extensionless wscript files as Python modules. Normalize their
 # indentation after conversion so legacy tabs cannot trigger TabError.
 python3 - "$TALLOC_DIR/third_party/waf" "$TALLOC_DIR/buildtools" <<'PY'
