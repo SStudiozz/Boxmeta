@@ -130,3 +130,16 @@ keeping them inside the browser storage budget.
 No Android SDK, NDK, Gradle or APK build toolchains are included. The Linux shell
 is a persistent command interface rather than a full interactive PTY. w3m remains
 available as a lightweight text browser.
+
+
+## User context memory
+
+The workspace includes `/workspace/MEMORY.txt` for concise, durable, non-secret
+user preferences and environment facts. The Agent reads it when relevant and
+updates it only with stable information the user explicitly shared or asked to
+retain. It must not store credentials, secrets, sensitive traits or temporary
+details. Keep it short and correct outdated information when requested.
+
+The Agent's startup instruction is concise while preserving skill selection,
+Linux approval boundaries, task decomposition, verification, snapshots,
+recovery, user-memory handling and attachment requirements.

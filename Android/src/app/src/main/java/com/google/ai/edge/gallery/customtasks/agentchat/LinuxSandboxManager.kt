@@ -66,7 +66,7 @@ internal object LinuxSandboxManager {
   private const val MAX_BROWSER_RAM_EXTRA_MIB = 2048
   private const val MAX_BROWSER_SWAP_EXTRA_MIB = 4096
   private const val MAX_BROWSER_STORAGE_MIB = 4096
-  private const val TOOLS_VERSION = "alpine-$ALPINE_VERSION-box-tools-4"
+  private const val TOOLS_VERSION = "alpine-$ALPINE_VERSION-box-tools-5"
   private const val SHELL_EOF = "\u0000BOXMETA_SHELL_EOF"
   private data class ShellSession(
     val process: Process,
@@ -898,11 +898,11 @@ internal object LinuxSandboxManager {
   }
 
   private fun installBuiltinTools(context: Context): String {
+    ensureWorkspaceScaffold(context)
     val marker = File(base(context), ".tools-installed")
     if (marker.isFile && marker.readText().trim() == TOOLS_VERSION) {
       return "Alpine Linux $ALPINE_VERSION and the built-in toolset are already installed."
     }
-    ensureWorkspaceScaffold(context)
     val command = "apk add --no-cache python3 py3-pip py3-beautifulsoup4 py3-lxml py3-requests py3-aiohttp py3-pytest ffmpeg git curl wget jq bash coreutils findutils grep sed gawk tar gzip xz zip unzip nano less file tree procps htop openssl ca-certificates w3m util-linux-misc"
     val result = runCommand(context, command)
     if (result.startsWith("Exit code: 0")) {
@@ -918,6 +918,7 @@ internal object LinuxSandboxManager {
     check(root.exists() || root.mkdirs()) { "Cannot create /workspace." }
     val files = mapOf(
       "README.md" to WORKSPACE_README,
+      "MEMORY.txt" to USER_MEMORY_TEMPLATE,
       "AGENT_MEMORY.md" to AGENT_MEMORY_TEMPLATE,
       "TOOLS.md" to WORKSPACE_TOOLS,
       ".boxmeta/README.md" to WORKSPACE_META_README,
@@ -1015,6 +1016,22 @@ internal object LinuxSandboxManager {
     process-tree PSS/RSS plus RLIMIT_AS and isolated swap is unavailable.
     CPU affinity is pinned to the selected logical CPU where supported. Guest
     processes also receive 300 CPU-second and 512 MiB max-file-size limits.
+  """
+
+  private val USER_MEMORY_TEMPLATE = """
+    User memory (durable, non-secret context)
+
+    - Main device: Redmi 13C, Android 15, 6 GB RAM, Helio G85 / Mali-G52.
+    - Development is mobile-first; assume no desktop build or device is available unless the user says otherwise.
+    - Prefers Android-compatible, offline-capable, ARM64-first solutions with sensible low-end performance options.
+    - User is an indie game developer and values performance, complete implementations and practical results.
+    - Communication/work style: direct and detailed; avoid scope creep and unnecessary questions.
+    - For coding tasks, prefer full implementations over demos or prototype-only patches.
+    - Clearly distinguish changed, built, tested and runtime-verified work. Never claim checks passed without evidence.
+
+    Only retain stable facts the user explicitly shared or asked to remember.
+    Keep this file concise. Do not add sensitive traits, secrets, credentials or
+    temporary details. Correct or remove outdated entries when asked.
   """
 
   private val AGENT_MEMORY_TEMPLATE = """
