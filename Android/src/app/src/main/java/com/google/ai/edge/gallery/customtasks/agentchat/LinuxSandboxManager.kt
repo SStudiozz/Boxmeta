@@ -67,6 +67,66 @@ internal object LinuxSandboxManager {
   private const val WORKSPACE_PREFS = "agent_linux_workspace"
   private const val WORKSPACE_TREE_KEY = "tree_uri"
 
+  private data class ProcessInfo(val parentPid: Int, val rssBytes: Long)
+  private data class ProcessTreeUsage(val pids: List<Int>, val rssBytes: Long)
+
+  fun availableCpuCores(context: Context): List<Int> {
+    val status = runCatching { File("/proc/self/status").readText() }.getOrNull().orEmpty()
+    val allowed = status.lineSequence().firstOrNull { it.startsWith("Cpus_allowed_list:") }
+      ?.substringAfter(':')?.trim()?.let(::parseCpuList).orEmpty()
+    if (allowed.isNotEmpty()) return allowed.filter { it in 0..63 }
+    val online = runCatching { File("/sys/devices/system/cpu/online").readText().trim() }
+      .getOrNull()?.let(::parseCpuList).orEmpty()
+    return online.filter { it in 0..63 }.ifEmpty {
+      (0 until Runtime.getRuntime().availableProcessors().coerceAtMost(64)).toList()
+    }
+  }
+
+  private fun parseCpuList(value: String): List<Int> =
+    value.split(',').flatMap { part ->
+      val range = part.trim().split('-')
+      val first = range.firstOrNull()?.toIntOrNull() ?: return@flatMap emptyList()
+      val last = range.getOrNull(1)?.toIntOrNull() ?: first
+      if (last < first || last - first > 1024) emptyList() else (first..last).toList()
+    }.distinct().sorted()
+
+  private fun defaultCpuCore(context: Context): Int {
+    val cores = availableCpuCores(context)
+    return cores.maxByOrNull { core ->
+      runCatching {
+        File("/sys/devices/system/cpu/cpu$core/cpufreq/cpuinfo_max_freq")
+          .readText().trim().toLongOrNull() ?: 0L
+      }.getOrDefault(0L)
+    } ?: 0
+  }
+
+  fun selectedCpuCore(context: Context): Int {
+    val cores = availableCpuCores(context)
+    val stored = context.getSharedPreferences(RESOURCE_PREFS, Context.MODE_PRIVATE)
+      .getInt(CPU_CORE_KEY, defaultCpuCore(context))
+    return stored.takeIf { it in cores } ?: cores.firstOrNull() ?: 0
+  }
+
+  fun setSelectedCpuCore(context: Context, core: Int) {
+    require(core in availableCpuCores(context)) { "CPU $core is not available to Boxmeta." }
+    check(context.getSharedPreferences(RESOURCE_PREFS, Context.MODE_PRIVATE)
+      .edit().putInt(CPU_CORE_KEY, core).commit()) { "Could not save the selected CPU core." }
+    synchronized(commandLock) { closeShellLocked() }
+  }
+
+  fun memoryLimitMiB(context: Context): Int =
+    context.getSharedPreferences(RESOURCE_PREFS, Context.MODE_PRIVATE)
+      .getInt(MEMORY_MIB_KEY, DEFAULT_MEMORY_MIB).coerceIn(MIN_MEMORY_MIB, MAX_MEMORY_MIB)
+
+  fun setMemoryLimitMiB(context: Context, memoryMiB: Int) {
+    require(memoryMiB in MIN_MEMORY_MIB..MAX_MEMORY_MIB) {
+      "RAM limit must be between $MIN_MEMORY_MIB and $MAX_MEMORY_MIB MiB."
+    }
+    check(context.getSharedPreferences(RESOURCE_PREFS, Context.MODE_PRIVATE)
+      .edit().putInt(MEMORY_MIB_KEY, memoryMiB).commit()) { "Could not save the Linux RAM limit." }
+    synchronized(commandLock) { closeShellLocked() }
+  }
+
   fun workspaceName(context: Context): String {
     val uri = workspaceTreeUri(context) ?: return "Private Boxmeta storage"
     return DocumentFile.fromTreeUri(context, uri)?.name ?: "Selected folder"
