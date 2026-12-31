@@ -32,6 +32,13 @@ cd "$WORK_DIR"
 chmod +x ./*.sh
 ./get-talloc.sh
 ./get-proot.sh
+
+# talloc 2.1.14 bundles a Python-2-era Waf. Convert its build helpers before
+# invoking configure/make under the Python 3.12 toolchain used by Android CI.
+TALLOC_DIR="$WORK_DIR/build/talloc-2.1.14"
+mapfile -d '' WAF_PY_FILES < <(find "$TALLOC_DIR/third_party/waf" -type f -name '*.py' -print0)
+python3 -m lib2to3 -w -n "$TALLOC_DIR/buildtools/bin/waf" "${WAF_PY_FILES[@]}"
+
 ./make-talloc-static.sh
 ./make-proot-for-apk.sh
 

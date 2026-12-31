@@ -24,6 +24,8 @@ internal fun LinuxTerminalDialog(
   busy: Boolean,
   status: String,
   output: String,
+  workspaceName: String,
+  onChooseWorkspace: () -> Unit,
   onInstall: () -> Unit,
   onRunCommand: (String) -> Unit,
   onDismiss: () -> Unit,
@@ -40,6 +42,11 @@ internal fun LinuxTerminalDialog(
       ) {
         Text("Alpine Linux ARM64 · persistent shell · private app storage · PRoot")
         Text(status)
+        Text("Workspace folder: $workspaceName")
+        Text("Choose a dedicated folder. Boxmeta receives read/write access to its contents; files sync into Linux before each command and back after it finishes.")
+        Button(onClick = onChooseWorkspace, enabled = !busy) {
+          Text("Choose workspace folder")
+        }
         if (!installed) {
           Button(onClick = onInstall, enabled = !busy) {
             Text(if (busy) "Installing…" else "Install Alpine (about 4 MB download)")

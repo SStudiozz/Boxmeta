@@ -22,12 +22,22 @@ against hostile code or as equivalent to a hardware-backed VM.
 4. Every Agent-requested command is shown in an approval dialog. Approve or deny
    that exact command before it executes.
 
-The guest's persistent working directory is `/workspace`. The shell process
-preserves its current directory, exported variables, and shell functions while
-the Android app process remains alive. The current directory is also recorded
-and restored after an app-process restart. Files under `/workspace` survive
-normal app restarts and are removed only when the app's private data is cleared
-or the Linux installation is explicitly replaced.
+The guest's persistent working directory is `/workspace`. By default it is
+stored in Boxmeta's private app data. In the Linux dialog, **Choose workspace
+folder** opens Android's system folder picker and requests persistent read/write
+permission for the selected directory. The selected folder is imported into the
+Linux workspace before each command and synchronized back when the command
+finishes, including file and directory deletions. This SAF-backed mirror is
+used because Android's folder permission is a content-provider grant, not a raw
+filesystem path that PRoot can bind directly. Use a dedicated folder; Boxmeta
+can read and write its contents. If no folder is selected, the private
+app-storage workspace remains active.
+
+The shell process preserves its current directory, exported variables, and
+shell functions while the Android app process remains alive. The current
+directory is also recorded and restored after an app-process restart. Workspace
+files survive normal app restarts and are removed only when the app's private
+data is cleared or the workspace folder is changed.
 
 Alpine uses `apk` for package management. For example, a user-approved
 `apk add git` installs Git in the guest rootfs.

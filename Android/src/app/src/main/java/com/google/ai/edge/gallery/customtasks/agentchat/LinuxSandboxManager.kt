@@ -1,6 +1,7 @@
 package com.google.ai.edge.gallery.customtasks.agentchat
 
 import android.content.Context
+import android.net.Uri
 import android.system.Os
 import java.io.BufferedInputStream
 import java.io.BufferedWriter
@@ -22,6 +23,7 @@ import java.util.UUID
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.TimeUnit
 import java.util.zip.GZIPInputStream
+import androidx.documentfile.provider.DocumentFile
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -53,6 +55,136 @@ internal object LinuxSandboxManager {
 
   private fun base(context: Context) = File(context.noBackupFilesDir, "agent-linux")
   private fun rootFs(context: Context) = File(base(context), "rootfs")
+
+  private fun workspace(context: Context) = File(base(context), "workspace-selected")
+  private const val WORKSPACE_PREFS = "agent_linux_workspace"
+  private const val WORKSPACE_TREE_KEY = "tree_uri"
+
+  fun workspaceName(context: Context): String {
+    val uri = workspaceTreeUri(context) ?: return "Private Boxmeta storage"
+    return DocumentFile.fromTreeUri(context, uri)?.name ?: "Selected folder"
+  }
+
+  private fun workspaceTreeUri(context: Context): Uri? =
+    context.getSharedPreferences(WORKSPACE_PREFS, Context.MODE_PRIVATE)
+      .getString(WORKSPACE_TREE_KEY, null)?.let(Uri::parse)
+
+  suspend fun selectWorkspaceFolder(context: Context, uri: Uri): String =
+    withContext(Dispatchers.IO) {
+      val flags = android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or
+        android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+      context.contentResolver.takePersistableUriPermission(uri, flags)
+      val tree = DocumentFile.fromTreeUri(context, uri)
+        ?: error("Android did not provide access to the selected folder.")
+      check(tree.isDirectory && tree.canRead() && tree.canWrite()) {
+        "The selected folder does not grant read and write access."
+      }
+      check(context.getSharedPreferences(WORKSPACE_PREFS, Context.MODE_PRIVATE)
+        .edit().putString(WORKSPACE_TREE_KEY, uri.toString()).commit()) {
+        "Could not save the selected workspace folder."
+      }
+      synchronized(commandLock) { closeShellLocked() }
+      val local = workspace(context)
+      if (local.exists()) {
+        check(deleteTreeWithoutFollowingLinks(local)) {
+          "Cannot switch workspace folders because the previous workspace mirror could not be cleared."
+        }
+      }
+      check(local.mkdirs()) { "Cannot create the Linux workspace mirror." }
+      syncWorkspaceFromTree(context)
+      "Workspace folder: ${tree.name ?: "Selected folder"}. Android folder permission saved."
+    }
+
+  private fun syncWorkspaceFromTree(context: Context) {
+    val tree = workspaceTreeUri(context)?.let { DocumentFile.fromTreeUri(context, it) } ?: return
+    check(tree.canRead()) { "Workspace folder permission was revoked. Choose the folder again." }
+    val local = workspace(context)
+    check(local.exists() || local.mkdirs()) { "Cannot create the Linux workspace mirror." }
+    var entries = 0
+    fun copyDirectory(source: DocumentFile, destination: File) {
+      val sourceChildren = source.listFiles()
+      val sourceNames = sourceChildren.mapNotNull { it.name }.toSet()
+      destination.listFiles()?.forEach { existing ->
+        if (existing.name !in sourceNames) {
+          check(deleteTreeWithoutFollowingLinks(existing)) {
+            "Cannot remove deleted local workspace item ${existing.name}."
+          }
+        }
+      }
+      for (child in sourceChildren) {
+        entries++
+        check(entries <= 5000) { "Workspace folder contains more than 5,000 entries." }
+        val name = child.name ?: continue
+        if (name == "." || name == ".." || name.contains('/') || name.contains('\\')) continue
+        val target = File(destination, name)
+        check(target.canonicalFile.toPath().startsWith(local.canonicalFile.toPath())) {
+          "Workspace entry escaped the selected folder."
+        }
+        if (child.isDirectory) {
+          if (target.exists() && !target.isDirectory) {
+            check(target.delete()) { "Cannot replace workspace file $name with a folder." }
+          }
+          check(target.exists() || target.mkdirs()) { "Cannot create workspace directory $name." }
+          copyDirectory(child, target)
+        } else if (child.isFile) {
+          if (target.exists() && target.isDirectory) deleteTreeWithoutFollowingLinks(target)
+          context.contentResolver.openInputStream(child.uri)?.use { input ->
+            FileOutputStream(target).use { output -> input.copyTo(output) }
+          } ?: error("Cannot read workspace file $name.")
+        }
+      }
+    }
+    copyDirectory(tree, local)
+  }
+
+  private fun syncWorkspaceToTree(context: Context) {
+    val tree = workspaceTreeUri(context)?.let { DocumentFile.fromTreeUri(context, it) } ?: return
+    check(tree.canWrite()) { "Workspace folder permission was revoked. Choose the folder again." }
+    val local = workspace(context)
+    var entries = 0
+    fun copyDirectory(source: File, destination: DocumentFile) {
+      // The tree was imported immediately before the command. Remove only entries
+      // that have since disappeared from the local mirror, so Linux rm/mv operations
+      // are reflected in the user-selected folder.
+      destination.listFiles().forEach { existing ->
+        val existingName = existing.name ?: return@forEach
+        if (!File(source, existingName).exists()) {
+          check(existing.delete()) { "Cannot remove deleted workspace item $existingName." }
+        }
+      }
+      source.listFiles()?.forEach { file ->
+        entries++
+        check(entries <= 5000) { "Linux workspace contains more than 5,000 entries." }
+        if (Files.isSymbolicLink(file.toPath())) return@forEach
+        val name = file.name
+        if (name == "." || name == ".." || name.contains('/') || name.contains('\\')) return@forEach
+        if (file.isDirectory) {
+          var target = destination.findFile(name)
+          if (target != null && !target.isDirectory) {
+            check(target.delete()) { "Cannot replace workspace item $name." }
+            target = null
+          }
+          val child = target ?: destination.createDirectory(name)
+            ?: error("Cannot create folder $name in the selected workspace.")
+          copyDirectory(file, child)
+        } else if (file.isFile) {
+          var target = destination.findFile(name)
+          if (target != null) {
+            check(target.delete()) { "Cannot update workspace file $name." }
+          }
+          val mime = android.webkit.MimeTypeMap.getSingleton()
+            .getMimeTypeFromExtension(name.substringAfterLast('.', "").lowercase())
+            ?: "application/octet-stream"
+          val outputFile = destination.createFile(mime, name)
+            ?: error("Cannot create workspace file $name.")
+          context.contentResolver.openOutputStream(outputFile.uri, "wt")?.use { output ->
+            FileInputStream(file).use { input -> input.copyTo(output) }
+          } ?: error("Cannot write workspace file $name.")
+        }
+      }
+    }
+    if (local.isDirectory) copyDirectory(local, tree)
+  }
   private fun proot(context: Context) =
     File(context.applicationInfo.nativeLibraryDir, "libproot-userland.so")
 
@@ -144,6 +276,11 @@ internal object LinuxSandboxManager {
     }
 
     synchronized(commandLock) {
+      val localWorkspace = workspace(context)
+      check(localWorkspace.exists() || localWorkspace.mkdirs()) {
+        "Cannot create the Linux workspace directory."
+      }
+      syncWorkspaceFromTree(context)
       var session = shellSession
       if (session == null || !session.process.isAlive) {
         closeShellLocked()
@@ -178,6 +315,7 @@ internal object LinuxSandboxManager {
         val remaining = deadline - System.nanoTime()
         if (remaining <= 0L) {
           closeShellLocked()
+          runCatching { syncWorkspaceToTree(context) }
           return buildString {
             append("Stopped: command exceeded 120 seconds. The shell session was restarted.\n")
             append(output)
@@ -193,6 +331,7 @@ internal object LinuxSandboxManager {
         if (chunk == SHELL_EOF) {
           appendBounded(output, pending.toString()).also { outputWasTruncated = outputWasTruncated || it }
           closeShellLocked()
+          runCatching { syncWorkspaceToTree(context) }
           return buildString {
             append("The Linux shell exited before returning a command status.\n")
             append(output)
@@ -208,6 +347,7 @@ internal object LinuxSandboxManager {
           if (statusEnd >= 0) {
             outputWasTruncated = appendBounded(output, pending.substring(0, markerAt)) || outputWasTruncated
             val exitCode = pending.substring(statusStart, statusEnd).trim().toIntOrNull()
+            syncWorkspaceToTree(context)
             return buildString {
               append("Exit code: ").append(exitCode ?: -1).append('\n')
               append(output)
@@ -243,6 +383,7 @@ internal object LinuxSandboxManager {
       "-b", "/dev/zero:/dev/zero",
       "-b", "/dev/random:/dev/random",
       "-b", "/dev/urandom:/dev/urandom",
+      "-b", workspace(context).absolutePath + ":/workspace",
       "-w", "/workspace",
       "/bin/sh", "-c", initScript,
     )

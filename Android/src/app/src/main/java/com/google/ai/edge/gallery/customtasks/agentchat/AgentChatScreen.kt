@@ -47,6 +47,8 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -143,7 +145,26 @@ fun AgentChatScreen(
   var linuxOutput by remember { mutableStateOf("") }
   var linuxStatus by remember { mutableStateOf("Alpine Linux is not installed yet.") }
   var linuxBusy by remember { mutableStateOf(false) }
+  var linuxWorkspaceName by remember { mutableStateOf(LinuxSandboxManager.workspaceName(context)) }
   val agentUiScope = rememberCoroutineScope()
+  val workspacePicker = rememberLauncherForActivityResult(
+    contract = ActivityResultContracts.OpenDocumentTree(),
+  ) { uri ->
+    if (uri != null && !linuxBusy) {
+      linuxBusy = true
+      linuxStatus = "Requesting persistent Android folder permission…"
+      agentUiScope.launch {
+        try {
+          linuxStatus = LinuxSandboxManager.selectWorkspaceFolder(context, uri)
+          linuxWorkspaceName = LinuxSandboxManager.workspaceName(context)
+        } catch (error: Exception) {
+          linuxStatus = "Workspace selection failed: " + (error.message ?: "unknown error")
+        } finally {
+          linuxBusy = false
+        }
+      }
+    }
+  }
 
   LlmChatScreen(
     modelManagerViewModel = modelManagerViewModel,
@@ -468,6 +489,8 @@ fun AgentChatScreen(
       busy = linuxBusy,
       status = linuxStatus,
       output = linuxOutput,
+      workspaceName = linuxWorkspaceName,
+      onChooseWorkspace = { workspacePicker.launch(null) },
       onInstall = {
         if (!linuxBusy) {
           linuxBusy = true
@@ -506,7 +529,7 @@ fun AgentChatScreen(
           Text("The Agent requested this exact command. Review it before allowing execution.")
           Text(action.command, modifier = Modifier.padding(top = 10.dp))
           Text(
-            "Runs in Boxmeta's Alpine userspace, not as a separate VM. No Android storage is mounted.",
+            "Runs in Boxmeta's Alpine userspace, not as a separate VM. The selected workspace folder is synced around each command.",
             modifier = Modifier.padding(top = 10.dp),
             color = MaterialTheme.colorScheme.onSurfaceVariant,
           )
