@@ -33,11 +33,40 @@ chmod +x ./*.sh
 ./get-talloc.sh
 ./get-proot.sh
 
-# talloc 2.1.14 bundles a Python-2-era Waf. Convert its build helpers before
-# invoking configure/make under the Python 3.12 toolchain used by Android CI.
+# talloc 2.1.14 bundles a Python-2-era Waf. Convert its syntax, then normalize
+# two Python-2 runtime assumptions that lib2to3 does not handle.
 TALLOC_DIR="$WORK_DIR/build/talloc-2.1.14"
 mapfile -d '' WAF_PY_FILES < <(find "$TALLOC_DIR/third_party/waf" -type f -name '*.py' -print0)
 python3 -m lib2to3 -x import -w -n "$TALLOC_DIR/buildtools/bin/waf" "${WAF_PY_FILES[@]}"
+
+python3 - "$TALLOC_DIR/third_party/waf/wafadmin/Utils.py" "$TALLOC_DIR/third_party/waf/wafadmin/Options.py" <<'PY'
+from pathlib import Path
+import re
+import sys
+
+utils_path, options_path = map(Path, sys.argv[1:])
+utils = utils_path.read_text()
+utils, utils_count = re.subn(
+    r"(?m)^([ \t]*)f = open\(fname, m\)$",
+    lambda m: m.group(1) + "m = m.replace('U', '')\n" + m.group(1) + "f = open(fname, m)",
+    utils,
+    count=1,
+)
+if utils_count != 1:
+    raise SystemExit("Could not patch legacy Waf universal-newline file mode.")
+utils_path.write_text(utils)
+
+options = options_path.read_text()
+options, options_count = re.subn(
+    r"(?m)^([ \t]*)if default_jobs < 1:",
+    lambda m: m.group(1) + "default_jobs = int(default_jobs or 0)\n" + m.group(0),
+    options,
+    count=1,
+)
+if options_count != 1:
+    raise SystemExit("Could not patch legacy Waf JOBS environment value.")
+options_path.write_text(options)
+PY
 
 ./make-talloc-static.sh
 ./make-proot-for-apk.sh
