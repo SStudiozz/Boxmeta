@@ -137,12 +137,12 @@ if guard_count != 1:
 options_path.write_text(options)
 PY
 
-python3 - "$TALLOC_DIR/third_party/waf/wafadmin/Tools/ccroot.py" "$WORK_DIR/make-talloc-static.sh" <<'PY'
+python3 - "$TALLOC_DIR/third_party/waf/wafadmin/Tools/ccroot.py" "$TALLOC_DIR/third_party/waf/wafadmin/pproc.py" "$WORK_DIR/make-talloc-static.sh" <<'PY'
 from pathlib import Path
 import re
 import sys
 
-ccroot_path, make_talloc_path = map(Path, sys.argv[1:])
+ccroot_path, pproc_path, make_talloc_path = map(Path, sys.argv[1:])
 ccroot = ccroot_path.read_text()
 # Waf 1.x assumes Python 2 text pipes. Under Python 3.11, Popen(stdin=PIPE)
 # is binary, so the str write raises TypeError before the compiler is checked.
@@ -150,6 +150,32 @@ needle = "p.stdin.write('\\n')"
 if ccroot.count(needle) != 1:
     raise SystemExit("Could not find the Python-2 text write in Waf get_cc_version.")
 ccroot = ccroot.replace(needle, "p.stdin.write(b'\\n')")
+
+# Waf's bundled Python-2.5 subprocess clone compares os.read() byte strings
+# with text strings. Under Python 3 an empty exec-error pipe is b'', so the
+# old test mistakes a successful exec for a launch failure and unpickles EOF.
+# Its stdout/stderr pipes have the same bytes-vs-text issue at EOF and join.
+pproc = pproc_path.read_text()
+for old, new, expected in (
+    ('if data != "":', 'if data:', 1),
+    ('if data == "":', 'if not data:', 2),
+    ("stdout = ''.join(stdout)", "stdout = b''.join(stdout)", 1),
+    ("stderr = ''.join(stderr)", "stderr = b''.join(stderr)", 1),
+):
+    if pproc.count(old) != expected:
+        raise SystemExit("Unexpected legacy Waf pproc.py source: %r count was %d, expected %d." % (old, pproc.count(old), expected))
+    pproc = pproc.replace(old, new)
+pproc_path.write_text(pproc)
+
+# Decode compiler macro output before Waf parses it. Its original str(bytes)
+# conversion produces a repr with escaped newlines on Python 3.
+decode_needle = "out = str(out)"
+if ccroot.count(decode_needle) != 1:
+    raise SystemExit("Could not find the exact Waf compiler output conversion.")
+ccroot = ccroot.replace(
+    decode_needle,
+    "out = out.decode('utf-8', errors='replace') if isinstance(out, bytes) else str(out)",
+)
 ccroot, count = re.subn(
     r"(?m)^([ \t]*)cmd = cc \+ \['-dM', '-E', '-'\]$",
     lambda m: m.group(0) + "\n" + m.group(1) + "print('BOXMETA_WAF_CC_PROBE_ARGV=%r' % (cmd,), flush=True)",
