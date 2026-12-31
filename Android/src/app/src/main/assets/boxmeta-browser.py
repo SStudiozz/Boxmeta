@@ -317,7 +317,7 @@ def manage_flags(action, value=None):
             current.append(value)
     elif action == "remove":
         current = [flag for flag in current if flag != value]
-    FLAGS_FILE.write_text("\\n".join(current) + ("\\n" if current else ""), encoding="utf-8")
+    FLAGS_FILE.write_text("\n".join(current) + ("\n" if current else ""), encoding="utf-8")
     print(("Added " if action == "add" else "Removed ") + value)
     print("Restart Chromium to apply the updated flags.")
 
