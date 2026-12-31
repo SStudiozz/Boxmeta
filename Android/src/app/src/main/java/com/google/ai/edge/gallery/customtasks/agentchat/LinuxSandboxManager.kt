@@ -357,8 +357,10 @@ internal object LinuxSandboxManager {
             outputWasTruncated = appendBounded(output, pending.substring(0, markerAt)) || outputWasTruncated
             val exitCode = pending.substring(statusStart, statusEnd).trim().toIntOrNull()
             syncWorkspaceToTree(context)
+            val afterBytes = directoryBytesWithoutFollowingLinks(localWorkspace)
             return buildString {
               append("Exit code: ").append(exitCode ?: -1).append('\n')
+              if (afterBytes > MAX_WORKSPACE_BYTES) append("WARNING: workspace is over the 5 GiB budget; remove files before continuing.\n")
               append(output)
               if (outputWasTruncated) append("\n[Output truncated at 32 KiB.]")
             }

@@ -86,12 +86,7 @@ class AgentChatTask @Inject constructor() : CustomTask {
         supportImage = true,
         supportAudio = true,
         onDone = onDone,
-        systemInstruction =
-          if (agentTools.skillManagerViewModel.getSelectedSkills().isEmpty()) {
-            null
-          } else {
-            agentTools.skillManagerViewModel.getSystemPrompt(task.defaultSystemPrompt)
-          },
+        systemInstruction = agentTools.skillManagerViewModel.getSystemPrompt(task.defaultSystemPrompt),
         tools = listOf(tool(agentTools)),
         enableConversationConstrainedDecoding = true,
       )
