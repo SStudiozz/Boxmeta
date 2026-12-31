@@ -36,8 +36,12 @@ chmod +x ./*.sh
 # talloc 2.1.14 bundles a Python-2-era Waf. Convert its syntax, then normalize
 # two Python-2 runtime assumptions that lib2to3 does not handle.
 TALLOC_DIR="$WORK_DIR/build/talloc-2.1.14"
-mapfile -d '' WAF_PY_FILES < <(find "$TALLOC_DIR/third_party/waf" -type f -name '*.py' -print0)
-python3 -m lib2to3 -x import -w -n "$TALLOC_DIR/buildtools/bin/waf" "${WAF_PY_FILES[@]}"
+# Convert both Waf itself and talloc's legacy Samba build helpers. The latter
+# are Python-2-era too (for example, wafsamba.py contains 0755 literals).
+mapfile -d '' LEGACY_PY_FILES < <(
+    find "$TALLOC_DIR/third_party/waf" "$TALLOC_DIR/buildtools" -type f -name '*.py' -print0
+)
+python3 -m lib2to3 -x import -w -n "$TALLOC_DIR/buildtools/bin/waf" "${LEGACY_PY_FILES[@]}"
 
 python3 - "$TALLOC_DIR/third_party/waf/wafadmin/Utils.py" "$TALLOC_DIR/third_party/waf/wafadmin/Options.py" <<'PY'
 from pathlib import Path
