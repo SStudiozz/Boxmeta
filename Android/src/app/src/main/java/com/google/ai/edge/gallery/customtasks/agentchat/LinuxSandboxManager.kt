@@ -386,6 +386,8 @@ internal object LinuxSandboxManager {
       val pending = StringBuilder()
       var outputWasTruncated = false
       val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(COMMAND_TIMEOUT_SECONDS)
+      val memoryLimitBytes = memoryLimitMiB(context).toLong() * 1024L * 1024L
+      var nextMemoryCheck = 0L
       while (true) {
         val remaining = deadline - System.nanoTime()
         if (remaining <= 0L) {
@@ -398,10 +400,30 @@ internal object LinuxSandboxManager {
           }
         }
 
-        val chunk = active.output.poll(remaining, TimeUnit.NANOSECONDS)
+        val now = System.nanoTime()
+        if (now >= nextMemoryCheck) {
+          nextMemoryCheck = now + TimeUnit.MILLISECONDS.toNanos(250)
+          val usage = processTreeUsage(active.process.pid().toInt())
+          if (usage != null && usage.rssBytes > memoryLimitBytes) {
+            killProcessTree(active.process, usage.pids)
+            closeShellLocked()
+            runCatching { syncWorkspaceToTree(context) }
+            return buildString {
+              append("Stopped: Linux process tree exceeded the configured ")
+              append(memoryLimitMiB(context)).append(" MiB RAM limit (sampled ")
+              append(usage.rssBytes / (1024L * 1024L)).append(" MiB). The shell was restarted.\n")
+              append(output)
+            }
+          }
+        }
+        val pollFor = minOf(remaining, TimeUnit.MILLISECONDS.toNanos(250))
+        val chunk = active.output.poll(pollFor, TimeUnit.NANOSECONDS)
         if (chunk == null) {
-          closeShellLocked()
-          return "Stopped: command exceeded 300 seconds. The shell session was restarted.\n" + output
+          if (System.nanoTime() >= deadline) {
+            closeShellLocked()
+            return "Stopped: command exceeded 300 seconds. The shell session was restarted.\n" + output
+          }
+          continue
         }
         if (chunk == SHELL_EOF) {
           appendBounded(output, pending.toString()).also { outputWasTruncated = outputWasTruncated || it }
@@ -594,21 +616,71 @@ internal object LinuxSandboxManager {
     in the selected workspace folder and count toward its storage budget.
   """
 
+
+  private fun processTreeUsage(rootPid: Int): ProcessTreeUsage? {
+    val snapshots = mutableMapOf<Int, ProcessInfo>()
+    File("/proc").listFiles()?.forEach { entry ->
+      val pid = entry.name.toIntOrNull() ?: return@forEach
+      val stat = runCatching { File(entry, "stat").readText() }.getOrNull() ?: return@forEach
+      val fields = stat.substringAfterLast(')', "").trim().split(Regex("\\s+"))
+      val parentPid = fields.getOrNull(1)?.toIntOrNull() ?: return@forEach
+      val rssKb = runCatching {
+        File(entry, "status").useLines { lines ->
+          lines.firstOrNull { it.startsWith("VmRSS:") }
+            ?.substringAfter(':')?.trim()?.substringBefore(' ')?.toLongOrNull() ?: 0L
+        }
+      }.getOrDefault(0L)
+      snapshots[pid] = ProcessInfo(parentPid, rssKb * 1024L)
+    }
+    if (!snapshots.containsKey(rootPid)) return null
+    val children = snapshots.entries.groupBy({ it.value.parentPid }, { it.key })
+    val queue = ArrayDeque<Int>()
+    val ordered = mutableListOf<Int>()
+    queue.add(rootPid)
+    var rss = 0L
+    while (queue.isNotEmpty()) {
+      val pid = queue.removeFirst()
+      if (pid in ordered) continue
+      ordered.add(pid)
+      rss += snapshots[pid]?.rssBytes ?: 0L
+      children[pid]?.forEach(queue::addLast)
+    }
+    return ProcessTreeUsage(ordered, rss)
+  }
+
+  private fun killProcessTree(process: Process, pids: List<Int>) {
+    for (pid in pids.asReversed()) {
+      if (pid != android.os.Process.myPid()) {
+        runCatching { android.os.Process.killProcess(pid) }
+      }
+    }
+    runCatching { process.destroyForcibly() }
+  }
+
   private fun startShell(context: Context): ShellSession {
     val guest = rootFs(context)
     val dollar = '$'
+    val memoryLimitKb = memoryLimitMiB(context) * 1024
+    val selectedCore = selectedCpuCore(context)
     val initScript = listOf(
       "saved_dir=" + dollar + "(cat /workspace/.boxmeta-cwd 2>/dev/null || printf /workspace)",
       "case \"" + dollar + "saved_dir\" in /*) ;; *) saved_dir=/workspace ;; esac",
       "cd \"" + dollar + "saved_dir\" 2>/dev/null || cd /workspace",
       "ulimit -c 0 2>/dev/null || true",
       "ulimit -n 256 2>/dev/null || true",
-      "ulimit -v 153600 2>/dev/null || true",
+      "ulimit -v " + memoryLimitKb + " 2>/dev/null || true",
       "ulimit -t 300 2>/dev/null || true",
       "ulimit -f 1048576 2>/dev/null || true",
       "exec /bin/sh",
     ).joinToString("\n")
-    val builder = ProcessBuilder(
+    val command = mutableListOf<String>()
+    val hostTaskset = File("/system/bin/taskset")
+    val hostAffinityApplied = hostTaskset.canExecute() && selectedCore < 64
+    if (hostAffinityApplied) {
+      command.add(hostTaskset.absolutePath)
+      command.add(java.lang.Long.toHexString(1L shl selectedCore))
+    }
+    command.addAll(listOf(
       proot(context).absolutePath,
       "-0",
       "-r", guest.absolutePath,
@@ -618,8 +690,14 @@ internal object LinuxSandboxManager {
       "-b", "/dev/urandom:/dev/urandom",
       "-b", workspace(context).absolutePath + ":/workspace",
       "-w", "/workspace",
-      "/bin/sh", "-c", initScript,
-    )
+    ))
+    val guestTaskset = File(guest, "usr/bin/taskset")
+    if (!hostAffinityApplied && guestTaskset.canExecute()) {
+      command.addAll(listOf("/usr/bin/taskset", "-c", selectedCore.toString(), "--", "/bin/sh", "-c", initScript))
+    } else {
+      command.addAll(listOf("/bin/sh", "-c", initScript))
+    }
+    val builder = ProcessBuilder(command)
     builder.directory(guest)
     builder.redirectErrorStream(true)
     builder.environment().apply {
