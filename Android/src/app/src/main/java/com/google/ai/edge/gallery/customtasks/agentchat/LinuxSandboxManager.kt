@@ -614,7 +614,8 @@ internal object LinuxSandboxManager {
 
     First-time setup installs Python 3, pip, FFmpeg, Git, curl, wget, jq, Bash,
     coreutils, findutils, grep, sed, gawk, tar, gzip, xz, zip, unzip, nano, less,
-    file, tree, procps, htop, OpenSSL, CA certificates and w3m.
+    file, tree, procps, htop, OpenSSL, CA certificates, w3m and util-linux-misc
+    (taskset for CPU affinity fallback).
 
     Examples: python3 script.py; python3 -m pip; ffmpeg -i input.mp4 output.mp3;
     git status; curl -L URL -o file; wget URL; jq . data.json; tar/gzip/xz/zip;
@@ -729,7 +730,10 @@ internal object LinuxSandboxManager {
       "-w", "/workspace",
     ))
     val guestTaskset = File(guest, "usr/bin/taskset")
-    if (!hostAffinityApplied && guestTaskset.canExecute()) {
+    if (!hostAffinityApplied) {
+      check(guestTaskset.canExecute()) {
+        "Cannot enforce CPU affinity on this Android build. Run Update / repair Linux tools and reopen the workspace."
+      }
       command.addAll(listOf("/usr/bin/taskset", "-c", selectedCore.toString(), "--", "/bin/sh", "-c", initScript))
     } else {
       command.addAll(listOf("/bin/sh", "-c", initScript))
