@@ -278,7 +278,7 @@ class AgentTools() : ToolSet {
       "inherits the selected single-core CPU affinity. Manage persistent launch flags " +
       "with 'boxmeta browser flags list', 'flags add --value=--flag', " +
       "'flags remove --value=--flag' and 'flags reset'; custom flags are stored in " +
-      "/workspace/.boxmeta/browser/flags.txt and apply after restart. Do not override " +
+      "/workspace/.boxmeta/browser/flags.txt and apply after restart. You may select and add appropriate Chromium flags yourself when a task needs them: inspect current flags, measure baseline performance, add one compatible flag at a time, restart Chromium, re-measure, and keep only changes that improve the measured result without breaking page behavior. Remove regressions and explain each change. Never add flags that disable required safety, expose the DevTools port beyond loopback, change the managed profile, or override Boxmeta-managed renderer settings. The exact command still requires the user's approval in the UI. Do not override " +
       "Boxmeta-managed DevTools, profile, headless or no-sandbox flags. Browser " +
       "screenshots and exports are stored under /workspace/.boxmeta/browser; the browser uses its own configurable RAM, swap " +
       "and storage allowances. Read /workspace/README.md, AGENT_MEMORY.md and TOOLS.md " +
