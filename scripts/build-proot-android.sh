@@ -137,12 +137,12 @@ if guard_count != 1:
 options_path.write_text(options)
 PY
 
-python3 - "$TALLOC_DIR/third_party/waf/wafadmin/Tools/ccroot.py" "$TALLOC_DIR/third_party/waf/wafadmin/pproc.py" "$WORK_DIR/make-talloc-static.sh" <<'PY'
+python3 - "$TALLOC_DIR/third_party/waf/wafadmin/Tools/ccroot.py" "$TALLOC_DIR/third_party/waf/wafadmin/pproc.py" "$TALLOC_DIR/buildtools/wafsamba/samba_conftests.py" "$WORK_DIR/make-talloc-static.sh" <<'PY'
 from pathlib import Path
 import re
 import sys
 
-ccroot_path, pproc_path, make_talloc_path = map(Path, sys.argv[1:])
+ccroot_path, pproc_path, conftests_path, make_talloc_path = map(Path, sys.argv[1:])
 ccroot = ccroot_path.read_text()
 # Waf 1.x assumes Python 2 text pipes. Under Python 3.11, Popen(stdin=PIPE)
 # is binary, so the str write raises TypeError before the compiler is checked.
@@ -185,6 +185,19 @@ ccroot, count = re.subn(
 if count != 1:
     raise SystemExit("Could not instrument the exact Waf compiler-probe command.")
 ccroot_path.write_text(ccroot)
+
+# Samba's CHECK_STANDARD_LIBPATH calls Utils.cmd_output(), which returns
+# bytes from subprocess.communicate() on Python 3.11. Splitting those bytes
+# with a text delimiter raises TypeError; its broad handler masks the cause.
+conftests = conftests_path.read_text()
+needle = "out = Utils.cmd_output(cmd).split('\\n')"
+if conftests.count(needle) != 1:
+    raise SystemExit("Could not find the exact Samba standard-library-path probe.")
+conftests = conftests.replace(
+    needle,
+    "out = Utils.cmd_output(cmd)\\n        if isinstance(out, bytes):\\n            out = out.decode('utf-8', errors='replace')\\n        out = out.split('\\n')",
+)
+conftests_path.write_text(conftests)
 
 make_talloc = make_talloc_path.read_text()
 needle = "set-arch $ARCH\n"
