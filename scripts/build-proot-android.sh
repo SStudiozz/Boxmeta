@@ -171,6 +171,7 @@ if make_talloc.count(needle) != 1:
 make_talloc_path.write_text(make_talloc.replace(needle, diagnostic, 1))
 PY
 
+export WORK_DIR
 ./make-talloc-static.sh
 ./make-proot-for-apk.sh
 
