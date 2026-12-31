@@ -85,6 +85,15 @@ internal object LinuxSandboxManager {
 
   private fun workspace(context: Context) = File(base(context), "workspace-selected")
 
+  private fun validateWorkspaceCleanupTargets(context: Context, command: String) {
+    val targets = workspaceCleanupTargets(command)
+      ?: error("Workspace cleanup command is not permitted.")
+    val root = workspace(context).canonicalFile.toPath()
+    check(targets.all { isSafeWorkspaceCleanupTarget(root, it) }) {
+      "Cleanup paths cannot traverse symbolic links or leave /workspace."
+    }
+  }
+
   /**
    * Resolve a regular file inside the mirrored /workspace only. Absolute /workspace paths and
    * relative paths are accepted; traversal and symlink components are rejected.
@@ -750,6 +759,7 @@ internal object LinuxSandboxManager {
         check(isAllowedWorkspaceCleanupCommand(trimmed)) {
           "Workspace is over the 5 GiB limit. Only a simple rm cleanup command is allowed until files are removed."
         }
+        validateWorkspaceCleanupTargets(context, trimmed)
       } else {
         syncWorkspaceFromTree(context)
         ensureWorkspaceScaffold(context)

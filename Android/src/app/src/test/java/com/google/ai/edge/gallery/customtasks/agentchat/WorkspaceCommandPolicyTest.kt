@@ -1,5 +1,6 @@
 package com.google.ai.edge.gallery.customtasks.agentchat
 
+import java.nio.file.Files
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -20,6 +21,7 @@ class WorkspaceCommandPolicyTest {
     assertFalse(isAllowedWorkspaceCleanupCommand("rm -rf \$(whoami)"))
     assertFalse(isAllowedWorkspaceCleanupCommand("cat README.md"))
     assertFalse(isAllowedWorkspaceCleanupCommand("rm -rf *.tmp"))
+    assertFalse(isAllowedWorkspaceCleanupCommand("rm -rf " + 96.toChar() + "id" + 96.toChar()))
   }
 
   @Test
@@ -31,5 +33,22 @@ class WorkspaceCommandPolicyTest {
     assertFalse(isAllowedWorkspaceCleanupCommand("rm -rf ../outside"))
     assertFalse(isAllowedWorkspaceCleanupCommand("rm -rf ."))
     assertFalse(isAllowedWorkspaceCleanupCommand("rm"))
+  }
+
+  @Test
+  fun rejectsSymlinkComponentsThatPointOutsideWorkspace() {
+    val temp = Files.createTempDirectory("boxmeta-cleanup-policy")
+    val root = Files.createDirectory(temp.resolve("workspace"))
+    val outside = Files.createDirectory(temp.resolve("outside"))
+    try {
+      Files.createSymbolicLink(root.resolve("link"), outside)
+      assertFalse(isSafeWorkspaceCleanupTarget(root, "link/victim.txt"))
+      assertTrue(isSafeWorkspaceCleanupTarget(root, "build/output.bin"))
+    } finally {
+      Files.deleteIfExists(root.resolve("link"))
+      Files.deleteIfExists(root)
+      Files.deleteIfExists(outside)
+      Files.deleteIfExists(temp)
+    }
   }
 }
