@@ -45,6 +45,12 @@ internal object LinuxSandboxManager {
   private const val MAX_COMMAND_CHARS = 4096
   private const val COMMAND_TIMEOUT_SECONDS = 300L
   private const val MAX_WORKSPACE_BYTES = 5L * 1024L * 1024L * 1024L
+  private const val RESOURCE_PREFS = "agent_linux_resources"
+  private const val CPU_CORE_KEY = "cpu_core"
+  private const val MEMORY_MIB_KEY = "memory_mib"
+  private const val DEFAULT_MEMORY_MIB = 150
+  private const val MIN_MEMORY_MIB = 32
+  private const val MAX_MEMORY_MIB = 2048
   private const val SHELL_EOF = "\u0000BOXMETA_SHELL_EOF"
   private data class ShellSession(
     val process: Process,
