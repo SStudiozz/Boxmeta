@@ -8,6 +8,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -16,6 +18,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.input.KeyboardOptions
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 
 @Composable
@@ -25,12 +29,20 @@ internal fun LinuxTerminalDialog(
   status: String,
   output: String,
   workspaceName: String,
+  availableCores: List<Int>,
+  selectedCpuCore: Int,
+  memoryLimitMiB: Int,
+  onSelectCpuCore: (Int) -> Unit,
+  onSaveMemoryLimit: (Int) -> Unit,
   onChooseWorkspace: () -> Unit,
   onInstall: () -> Unit,
   onRunCommand: (String) -> Unit,
   onDismiss: () -> Unit,
 ) {
   var command by remember { mutableStateOf("") }
+  var coreMenuExpanded by remember { mutableStateOf(false) }
+  var memoryInput by remember(memoryLimitMiB) { mutableStateOf(memoryLimitMiB.toString()) }
+  var memoryInputError by remember { mutableStateOf(false) }
   AlertDialog(
     onDismissRequest = onDismiss,
     title = { Text("Agent Linux workspace") },
@@ -43,6 +55,53 @@ internal fun LinuxTerminalDialog(
         Text("Alpine Linux ARM64 · persistent shell · Python · FFmpeg · Git · PRoot")
         Text(status)
         Text("Workspace folder: $workspaceName")
+        Text("CPU affinity · one logical core")
+        androidx.compose.foundation.layout.Box {
+          Button(onClick = { coreMenuExpanded = true }, enabled = !busy) {
+            Text("CPU $selectedCpuCore")
+          }
+          DropdownMenu(
+            expanded = coreMenuExpanded,
+            onDismissRequest = { coreMenuExpanded = false },
+          ) {
+            availableCores.forEach { core ->
+              DropdownMenuItem(
+                text = { Text("CPU $core") },
+                onClick = {
+                  coreMenuExpanded = false
+                  onSelectCpuCore(core)
+                },
+              )
+            }
+          }
+        }
+        Text("Guest RAM limit · aggregate process-tree resident memory")
+        OutlinedTextField(
+          value = memoryInput,
+          onValueChange = {
+            memoryInput = it.filter(Char::isDigit).take(4)
+            memoryInputError = false
+          },
+          modifier = Modifier.fillMaxWidth(),
+          label = { Text("RAM limit (MiB)") },
+          supportingText = { Text("32–2048 MiB. Default: 150 MiB.") },
+          keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+          singleLine = true,
+          enabled = !busy,
+          isError = memoryInputError,
+        )
+        Button(
+          onClick = {
+            val value = memoryInput.toIntOrNull()
+            if (value == null || value !in 32..2048) {
+              memoryInputError = true
+            } else {
+              memoryInputError = false
+              onSaveMemoryLimit(value)
+            }
+          },
+          enabled = !busy && memoryInput.toIntOrNull() in 32..2048,
+        ) { Text("Apply RAM limit") }
         Text("Choose a dedicated folder. Boxmeta receives persistent read/write access; files sync before and after commands. The workspace contains README.md, AGENT_MEMORY.md, TOOLS.md, projects/, notes/ and recovery snapshots.")
         Button(onClick = onChooseWorkspace, enabled = !busy) {
           Text("Choose workspace folder")
@@ -71,7 +130,7 @@ internal fun LinuxTerminalDialog(
         ) {
           Text("Request command")
         }
-        Text("Built-in tools: Python 3 + pip, FFmpeg, Git, curl/wget, jq, Bash, archive tools, editors, process tools and w3m text browser. Run boxmeta status or boxmeta snapshot create NAME. Resource limits are per-process best effort; PRoot cannot enforce a whole-guest RAM/swap/CPU quota.")
+        Text("Built-in tools: Python 3 + pip, FFmpeg, Git, curl/wget, jq, Bash, archive tools, editors, process tools and w3m text browser. Run boxmeta status or boxmeta snapshot create NAME. CPU affinity pins the Linux process tree to the selected logical CPU. RAM is monitored across the guest process tree and commands are stopped at the configured cap; a very brief overshoot between samples is possible. Android PRoot cannot provide isolated swap.")
         Text("Output")
         Text(output.ifBlank { "Your Linux command output will appear here." })
       }

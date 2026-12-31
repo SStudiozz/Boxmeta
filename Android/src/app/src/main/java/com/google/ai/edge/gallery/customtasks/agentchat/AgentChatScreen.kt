@@ -146,6 +146,9 @@ fun AgentChatScreen(
   var linuxStatus by remember { mutableStateOf("Alpine Linux is not installed yet.") }
   var linuxBusy by remember { mutableStateOf(false) }
   var linuxWorkspaceName by remember { mutableStateOf(LinuxSandboxManager.workspaceName(context)) }
+  val linuxAvailableCores = remember { LinuxSandboxManager.availableCpuCores(context) }
+  var linuxSelectedCpuCore by remember { mutableStateOf(LinuxSandboxManager.selectedCpuCore(context)) }
+  var linuxMemoryLimitMiB by remember { mutableStateOf(LinuxSandboxManager.memoryLimitMiB(context)) }
   val agentUiScope = rememberCoroutineScope()
   val workspacePicker = rememberLauncherForActivityResult(
     contract = ActivityResultContracts.OpenDocumentTree(),
@@ -490,6 +493,27 @@ fun AgentChatScreen(
       status = linuxStatus,
       output = linuxOutput,
       workspaceName = linuxWorkspaceName,
+      availableCores = linuxAvailableCores,
+      selectedCpuCore = linuxSelectedCpuCore,
+      memoryLimitMiB = linuxMemoryLimitMiB,
+      onSelectCpuCore = { core ->
+        try {
+          LinuxSandboxManager.setSelectedCpuCore(context, core)
+          linuxSelectedCpuCore = core
+          linuxStatus = "Linux CPU affinity set to CPU $core. It applies to the next shell session."
+        } catch (error: Exception) {
+          linuxStatus = "Could not select CPU core: " + (error.message ?: "unknown error")
+        }
+      },
+      onSaveMemoryLimit = { memoryMiB ->
+        try {
+          LinuxSandboxManager.setMemoryLimitMiB(context, memoryMiB)
+          linuxMemoryLimitMiB = memoryMiB
+          linuxStatus = "Linux guest RAM limit set to $memoryMiB MiB. It applies to the next shell session."
+        } catch (error: Exception) {
+          linuxStatus = "Could not save RAM limit: " + (error.message ?: "unknown error")
+        }
+      },
       onChooseWorkspace = { workspacePicker.launch(null) },
       onInstall = {
         if (!linuxBusy) {
