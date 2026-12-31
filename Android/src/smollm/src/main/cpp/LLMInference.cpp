@@ -296,10 +296,18 @@ LLMInference::startCompletion(const char *query, int maxNewTokens) {
     _generationLimitReached = false;
     _pendingCompletionMarker.clear();
     
+    // Profile prompt construction separately from model prefill and token decode.
+    // This lets device logs show whether long-chat latency is CPU-side formatting,
+    // tokenization, or actual transformer work without logging prompt contents.
+    int64_t promptFormatUs = 0;
+    int64_t promptTokenizeUs = 0;
     std::string queryString(query);
     if (queryString.find("<turn|") != std::string::npos || queryString.find("<start_of_turn>") != std::string::npos) {
+         const auto tokenizeStart = ggml_time_us();
          _promptTokens = common_tokenize(llama_model_get_vocab(_model), queryString, true, true);
+         promptTokenizeUs = ggml_time_us() - tokenizeStart;
     } else {
+        const auto formatStart = ggml_time_us();
         addChatMessage(query, "user");
 
         int new_len = llama_chat_apply_template(
@@ -321,7 +329,8 @@ LLMInference::startCompletion(const char *query, int maxNewTokens) {
                 _formattedMessages.size()
             );
         }
-        
+
+        std::string prompt;
         if (new_len < 0) {
             LOGe("llama_chat_apply_template() failed, using fallback formatting");
             std::stringstream fallback;
@@ -329,17 +338,23 @@ LLMInference::startCompletion(const char *query, int maxNewTokens) {
                 fallback << msg.role << ": " << msg.content << "\n";
             }
             fallback << _assistantRole << ":";
-            std::string prompt = fallback.str();
-            _promptTokens = common_tokenize(llama_model_get_vocab(_model), prompt, true, true);
+            prompt = fallback.str();
         } else {
-            std::string prompt(_formattedMessages.begin(), _formattedMessages.begin() + new_len);
-            _promptTokens = common_tokenize(llama_model_get_vocab(_model), prompt, true, true);
+            prompt.assign(_formattedMessages.data(), static_cast<size_t>(new_len));
         }
+        promptFormatUs = ggml_time_us() - formatStart;
+
+        const auto tokenizeStart = ggml_time_us();
+        _promptTokens = common_tokenize(llama_model_get_vocab(_model), prompt, true, true);
+        promptTokenizeUs = ggml_time_us() - tokenizeStart;
     }
 
     if (_promptTokens.empty()) {
         throw std::runtime_error("Prompt produced no tokens");
     }
+    LOGi("prompt pipeline: format=%.3f ms tokenize=%.3f ms chars=%zu tokens=%zu",
+         promptFormatUs / 1000.0, promptTokenizeUs / 1000.0,
+         queryString.size(), _promptTokens.size());
 
     // Restore a compatible KV snapshot and reuse its longest exact prompt prefix.
     const bool restored = loadPersistentCache();
@@ -354,6 +369,9 @@ LLMInference::startCompletion(const char *query, int maxNewTokens) {
     _nextTokenPosition = static_cast<llama_pos>(_promptTokens.size());
     _promptPrefillComplete = restored &&
         _promptStartPosition == static_cast<llama_pos>(_promptTokens.size());
+    LOGi("prompt cache: restored=%d prefix_tokens=%lld pending_prefill_tokens=%zu",
+         restored ? 1 : 0, static_cast<long long>(_promptStartPosition),
+         _promptTokens.size() - static_cast<size_t>(_promptStartPosition));
     _contextLimitReached = false;
     common_batch_clear(*_batch);
 }
