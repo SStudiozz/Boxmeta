@@ -32,6 +32,24 @@ CONSOLE_FILE = BROWSER / "console.json"
 REMOTE = "http://127.0.0.1:9222"
 MAX_LOGS = 500
 MAX_SCREENSHOT_DIMENSION = 16384
+FLAGS_FILE = BROWSER / "flags.txt"
+
+# SwiftShader is Chromium's CPU software renderer. The Linux launcher applies
+# taskset to the sandbox process before PRoot starts, so Chromium and its
+# descendants inherit the selected single-core affinity.
+DEFAULT_CHROMIUM_FLAGS = [
+    "--enable-webgl",
+    "--use-gl=angle",
+    "--use-angle=swiftshader",
+    "--enable-unsafe-swiftshader",
+]
+# These switches are controlled by Boxmeta to keep the DevTools endpoint local
+# and the browser profile inside the managed private directory.
+PROTECTED_FLAG_NAMES = {
+    "--headless", "--no-sandbox", "--remote-debugging-address",
+    "--remote-debugging-port", "--user-data-dir", "--disable-gpu",
+    "--enable-webgl", "--use-gl", "--use-angle", "--enable-unsafe-swiftshader",
+}
 
 INSTRUMENTATION = r"""
 (() => {
@@ -252,6 +270,58 @@ class DevTools:
         remote = result.get("result", {})
         return remote.get("value")
 
+def read_custom_flags():
+    if not FLAGS_FILE.exists():
+        return []
+    flags = []
+    for raw in FLAGS_FILE.read_text(encoding="utf-8").splitlines():
+        value = raw.strip()
+        if not value or value.startswith("#"):
+            continue
+        if not value.startswith("--") or any(ch.isspace() for ch in value):
+            raise RuntimeError("Invalid Chromium flag in " + str(FLAGS_FILE) + ": " + value)
+        name = value.split("=", 1)[0]
+        if name in PROTECTED_FLAG_NAMES or name.startswith("--remote-debugging-") or name.startswith("--user-data-dir"):
+            raise RuntimeError("This Chromium flag is managed by Boxmeta and cannot be overridden: " + name)
+        flags.append(value)
+    return flags
+
+
+def manage_flags(action, value=None):
+    BROWSER.mkdir(parents=True, exist_ok=True)
+    current = read_custom_flags()
+    if action == "list":
+        print("Default SwiftShader flags:")
+        for flag in DEFAULT_CHROMIUM_FLAGS:
+            print("  " + flag)
+        print("Custom flags (" + str(FLAGS_FILE) + "):")
+        if current:
+            for flag in current:
+                print("  " + flag)
+        else:
+            print("  (none)")
+        print("Custom flags take effect after restarting Chromium.")
+        return
+    if action == "reset":
+        FLAGS_FILE.unlink(missing_ok=True)
+        print("Custom Chromium flags cleared. Default SwiftShader flags remain enabled.")
+        print("Restart Chromium to apply.")
+        return
+    if not value or not value.startswith("--") or any(ch.isspace() for ch in value):
+        raise RuntimeError("Provide one Chromium flag, for example: flags add --value=--disable-background-timer-throttling")
+    name = value.split("=", 1)[0]
+    if name in PROTECTED_FLAG_NAMES or name.startswith("--remote-debugging-") or name.startswith("--user-data-dir"):
+        raise RuntimeError("This flag is managed by Boxmeta and cannot be overridden: " + name)
+    if action == "add":
+        if value not in current:
+            current.append(value)
+    elif action == "remove":
+        current = [flag for flag in current if flag != value]
+    FLAGS_FILE.write_text("\\n".join(current) + ("\\n" if current else ""), encoding="utf-8")
+    print(("Added " if action == "add" else "Removed ") + value)
+    print("Restart Chromium to apply the updated flags.")
+
+
 def ensure_browser():
     pid = pid_value()
     if pid:
@@ -271,7 +341,10 @@ def ensure_browser():
             "--headless",
             "--no-sandbox",
             "--disable-dev-shm-usage",
-            "--disable-gpu",
+            "--enable-webgl",
+            "--use-gl=angle",
+            "--use-angle=swiftshader",
+            "--enable-unsafe-swiftshader",
             "--no-first-run",
             "--no-default-browser-check",
             "--disable-background-networking",
@@ -289,8 +362,7 @@ def ensure_browser():
             "--media-cache-size=8388608",
             "--window-size=1280,720",
             "--hide-scrollbars",
-            "about:blank",
-        ]
+        ] + read_custom_flags() + ["about:blank"]
         process = subprocess.Popen(
             command,
             stdin=subprocess.DEVNULL,
@@ -600,9 +672,19 @@ def main():
     p_html.add_argument("file", nargs="?")
     p_eval = sub.add_parser("evaluate")
     p_eval.add_argument("javascript")
+    p_flags = sub.add_parser("flags")
+    flags_sub = p_flags.add_subparsers(dest="flags_action", required=True)
+    flags_sub.add_parser("list")
+    flags_sub.add_parser("reset")
+    p_flag_add = flags_sub.add_parser("add")
+    p_flag_add.add_argument("--value", required=True)
+    p_flag_remove = flags_sub.add_parser("remove")
+    p_flag_remove.add_argument("--value", required=True)
     args = parser.parse_args()
 
-    if args.action == "status":
+    if args.action == "flags":
+        manage_flags(args.flags_action, getattr(args, "value", None))
+    elif args.action == "status":
         status()
     elif args.action == "stop":
         stop_browser()

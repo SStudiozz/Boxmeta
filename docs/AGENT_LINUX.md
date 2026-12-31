@@ -95,6 +95,19 @@ Commands:
 - `boxmeta browser performance`
 - `boxmeta browser html page.html`
 - `boxmeta browser evaluate 'document.title'`
+- `boxmeta browser flags list`
+- `boxmeta browser flags add --value=--disable-background-timer-throttling`
+- `boxmeta browser flags remove --value=--disable-background-timer-throttling`
+- `boxmeta browser flags reset`
+
+Chromium starts with SwiftShader software rendering enabled
+(`--use-gl=angle --use-angle=swiftshader --enable-unsafe-swiftshader`) and
+WebGL enabled. It inherits the Linux sandbox's selected CPU affinity, so the
+browser and its child processes stay pinned to the same selected logical core.
+Custom flags persist in `/workspace/.boxmeta/browser/flags.txt`; list, add,
+remove and reset them with the commands above. Changes apply on the next browser
+start/restart. Boxmeta reserves the DevTools endpoint, private profile path,
+headless mode and no-sandbox switches so the managed browser remains reachable.
 
 It supports JavaScript execution, DOM/HTML inspection, console messages, uncaught
 page errors and unhandled rejections, navigation/resource timing metrics, paint

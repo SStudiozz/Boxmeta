@@ -278,16 +278,32 @@ internal object LinuxSandboxManager {
     val tools = File(workspace(context), "TOOLS.md")
     if (!tools.isFile) return
     val current = tools.readText()
-    if (current.contains("boxmeta browser open")) return
-    tools.appendText(
-      "\n## Headless JavaScript browser (Chromium)\n" +
-        "Install it from the Agent Linux panel. Commands: boxmeta browser status; boxmeta browser start; " +
-        "boxmeta browser open https://example.com; boxmeta browser goto https://example.com --wait 3; " +
-        "boxmeta browser screenshot; boxmeta browser screenshot --full; boxmeta browser console; boxmeta browser errors; " +
-        "boxmeta browser performance; boxmeta browser html page.html; boxmeta browser evaluate \'document.title\'; boxmeta browser stop.\n" +
-        "Browser profile, cache, screenshots, HTML exports and console logs are stored under .boxmeta/browser/.\n"
-    )
-    syncWorkspaceToTree(context)
+    val additions = buildString {
+      if (!current.contains("boxmeta browser open")) {
+        append(
+          "\n## Headless JavaScript browser (Chromium)\n" +
+            "Install it from the Agent Linux panel. Commands: boxmeta browser status; boxmeta browser start; " +
+            "boxmeta browser open https://example.com; boxmeta browser goto https://example.com --wait 3; " +
+            "boxmeta browser screenshot; boxmeta browser screenshot --full; boxmeta browser console; boxmeta browser errors; " +
+            "boxmeta browser performance; boxmeta browser html page.html; boxmeta browser evaluate \'document.title\'; boxmeta browser stop.\n" +
+            "Browser profile, cache, screenshots, HTML exports and console logs are stored under .boxmeta/browser/.\n"
+        )
+      }
+      if (!current.contains("boxmeta browser flags list")) {
+        append(
+          "\nBrowser launch flags: boxmeta browser flags list; " +
+            "boxmeta browser flags add --value=--disable-background-timer-throttling; " +
+            "boxmeta browser flags remove --value=--disable-background-timer-throttling; " +
+            "boxmeta browser flags reset. Default renderer is SwiftShader software WebGL. " +
+            "The browser inherits the Linux sandbox's selected single CPU core. Custom flags persist in " +
+            ".boxmeta/browser/flags.txt and take effect after restarting Chromium.\n"
+        )
+      }
+    }
+    if (additions.isNotEmpty()) {
+      tools.appendText(additions)
+      syncWorkspaceToTree(context)
+    }
   }
 
   private fun applySessionLimits(context: Context, session: ShellSession, browserActive: Boolean) {

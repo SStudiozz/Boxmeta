@@ -272,8 +272,13 @@ class AgentTools() : ToolSet {
       "When Chromium Headless Shell is installed, use 'boxmeta browser open URL' or " +
       "'boxmeta browser goto URL' for JavaScript-capable pages, then use browser " +
       "console, errors, performance, screenshot, html and evaluate commands through " +
-      "the Chrome DevTools Protocol. Browser screenshots and exports are stored under " +
-      "/workspace/.boxmeta/browser; the browser uses its own configurable RAM, swap " +
+      "the Chrome DevTools Protocol. Chromium uses SwiftShader software WebGL and " +
+      "inherits the selected single-core CPU affinity. Manage persistent launch flags " +
+      "with 'boxmeta browser flags list', 'flags add --value=--flag', " +
+      "'flags remove --value=--flag' and 'flags reset'; custom flags are stored in " +
+      "/workspace/.boxmeta/browser/flags.txt and apply after restart. Do not override " +
+      "Boxmeta-managed DevTools, profile, headless or no-sandbox flags. Browser " +
+      "screenshots and exports are stored under /workspace/.boxmeta/browser; the browser uses its own configurable RAM, swap " +
       "and storage allowances. Read /workspace/README.md, AGENT_MEMORY.md and TOOLS.md " +
       "before project work; update AGENT_MEMORY.md with durable progress. Commands " +
       "operate inside /workspace and do not receive Android storage mounts. Each exact " +
