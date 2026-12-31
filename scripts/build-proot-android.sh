@@ -237,6 +237,32 @@ if make_talloc.count(needle) != 1:
 make_talloc_path.write_text(make_talloc.replace(needle, diagnostic, 1))
 PY
 
+# The Samba helper currently replaces the real exception with a generic error.
+# Preserve its traceback so the next run identifies the failing Waf operation.
+python3 - "$TALLOC_DIR/buildtools/wafsamba/samba_conftests.py" <<'PY'
+from pathlib import Path
+import re
+import sys
+
+path = Path(sys.argv[1])
+source = path.read_text()
+pattern = re.compile(
+    r'(?m)^([ \\t]*)except:\\n([ \\t]*)raise Errors\\.WafError\\(\'Unexpected error running "%s"\' % \\(cmd\\)\\)'
+)
+replacement = (
+    r"\\1except:\\n"
+    r"\\2import sys, traceback\\n"
+    r"\\2_exc_type, _exc_value, _exc_tb = sys.exc_info()\\n"
+    r"\\2print('BOXMETA_STANDARD_LIBPATH_EXCEPTION=%s: %r' % (_exc_type.__name__, _exc_value), flush=True)\\n"
+    r"\\2traceback.print_exc()\\n"
+    r"\\2raise Errors.WafError('Unexpected error running %s: %r' % (cmd, _exc_value))"
+)
+source, count = pattern.subn(replacement, source, count=1)
+if count != 1:
+    raise SystemExit("Could not instrument CHECK_STANDARD_LIBPATH's generic exception handler.")
+path.write_text(source)
+PY
+
 # Capture the Python caller stack for the malformed compiler invocation.
 # sitecustomize is auto-loaded by the Python interpreter used by legacy Waf.
 TRACE_PY_DIR="$WORK_DIR/trace-python"
