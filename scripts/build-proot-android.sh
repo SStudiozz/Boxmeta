@@ -44,25 +44,20 @@ mapfile -d '' LEGACY_PY_FILES < <(
 python3 -m lib2to3 -x import -w -n "$TALLOC_DIR/buildtools/bin/waf" "${LEGACY_PY_FILES[@]}"
 
 
-# The bundled Waf 1.x compiler autodetector probes every compiler family.
-# Its Sun Studio detector invokes Clang with the Sun-only "-flags" option.
-# This build is pinned to the Android NDK, so disable only that irrelevant
-# detector and let Waf continue to the Clang/GCC-compatible compiler checks.
+# The bundled Waf 1.x compiler autodetector tries Sun Studio before Clang.
+# Its Sun detector runs the Sun-only "-flags" option against the Android NDK
+# compiler. Make that detector reject the compiler without launching it; Waf's
+# compiler_cc autodetector will then continue to its normal Clang/GCC checks.
 python3 - "$TALLOC_DIR/third_party/waf/wafadmin/Tools/suncc.py" <<'PY'
 from pathlib import Path
-import re
 import sys
 
 path = Path(sys.argv[1])
 source = path.read_text()
-source, count = re.subn(
-    r"(?ms)^def find_scc\\(conf\\):\\n.*?(?=^def \\w+\\(|\\Z)",
-    "def find_scc(conf):\\n    # Sun Studio is not an Android NDK compiler.\\n    return\\n\\n",
-    source,
-    count=1,
-)
-if count != 1:
-    raise SystemExit("Could not disable the legacy Sun Studio compiler probe.")
+needle = "if not Utils.cmd_output(cc + ['-flags']):"
+if source.count(needle) != 1:
+    raise SystemExit("Could not find the exact Sun-only -flags probe in suncc.py.")
+source = source.replace(needle, "if True:  # Android NDK Clang is not Sun Studio.")
 path.write_text(source)
 PY
 
