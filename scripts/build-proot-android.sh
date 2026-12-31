@@ -195,7 +195,7 @@ if conftests.count(needle) != 1:
     raise SystemExit("Could not find the exact Samba standard-library-path probe.")
 conftests = conftests.replace(
     needle,
-    "out = Utils.cmd_output(cmd)\\n        if isinstance(out, bytes):\\n            out = out.decode('utf-8', errors='replace')\\n        out = out.split('\\n')",
+    "out = Utils.cmd_output(cmd)\n        if isinstance(out, bytes):\n            out = out.decode('utf-8', errors='replace')\n        out = out.split('\n')",
 )
 conftests_path.write_text(conftests)
 
