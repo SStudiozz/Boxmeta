@@ -171,6 +171,33 @@ if make_talloc.count(needle) != 1:
 make_talloc_path.write_text(make_talloc.replace(needle, diagnostic, 1))
 PY
 
+# Capture the Python caller stack for the malformed compiler invocation.
+# sitecustomize is auto-loaded by the Python interpreter used by legacy Waf.
+TRACE_PY_DIR="$WORK_DIR/trace-python"
+mkdir -p "$TRACE_PY_DIR"
+cat > "$TRACE_PY_DIR/sitecustomize.py" <<'PYTRACE'
+import subprocess
+import sys
+import traceback
+
+_original_popen = subprocess.Popen
+
+def _contains_flags(value):
+    if isinstance(value, str):
+        return value == "-flags"
+    if isinstance(value, (list, tuple)):
+        return any(_contains_flags(item) for item in value)
+    return False
+
+def _trace_popen(args, *pargs, **kwargs):
+    if _contains_flags(args):
+        print("BOXMETA_PYTHON_POPEN_FLAGS_ARGV=%r" % (args,), file=sys.stderr, flush=True)
+        traceback.print_stack(file=sys.stderr)
+    return _original_popen(args, *pargs, **kwargs)
+
+subprocess.Popen = _trace_popen
+PYTRACE
+export PYTHONPATH="$TRACE_PY_DIR${PYTHONPATH:+:$PYTHONPATH}"
 export WORK_DIR
 ./make-talloc-static.sh
 ./make-proot-for-apk.sh
