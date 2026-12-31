@@ -764,8 +764,9 @@ internal object LinuxSandboxManager {
   private fun closeShellLocked() {
     val session = shellSession ?: return
     shellSession = null
+    val pids = processTreeUsage(session.process.pid().toInt())?.pids.orEmpty()
     runCatching { session.writer.close() }
-    if (session.process.isAlive) session.process.destroyForcibly()
+    killProcessTree(session.process, pids)
   }
 
   private fun appendBounded(target: StringBuilder, value: String): Boolean {
