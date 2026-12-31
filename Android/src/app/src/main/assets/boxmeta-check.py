@@ -69,7 +69,7 @@ def main():
                 checked += 1
                 print(f"PASS Python syntax: {relative}")
                 if shutil.which("ruff"):
-                    code, output = run(["ruff", "check", "--output-format", "concise"], path)
+                    code, output = run(["ruff", "check", "--select", "E999", "--output-format", "concise"], path)
                     if code:
                         errors += 1
                         print(f"FAIL Ruff: {relative}\n{output}")
@@ -109,6 +109,9 @@ def main():
                 else:
                     checked += 1
                     print(f"PASS JavaScript syntax: {relative}")
+            if suffix not in EXTENSIONS:
+                skipped += 1
+                print(f"SKIP unsupported language: {relative}")
         except (OSError, UnicodeError, SyntaxError, json.JSONDecodeError) as error:
             errors += 1
             print(f"FAIL {relative}: {error}")

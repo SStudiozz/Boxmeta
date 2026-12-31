@@ -130,34 +130,3 @@ keeping them inside the browser storage budget.
 No Android SDK, NDK, Gradle or APK build toolchains are included. The Linux shell
 is a persistent command interface rather than a full interactive PTY. w3m remains
 available as a lightweight text browser.
-
-
-## Complex task execution and audit trail
-
-The Agent should not decline a task merely because it is large or spans multiple
-files. It decomposes substantial work into independently verifiable steps and
-creates an auditable checklist at /workspace/.boxmeta/tasks/<task-slug>.md.
-The checklist records the objective, constraints, acceptance criteria, each
-step's status, changed files, checks and actual results. The Agent works one
-step at a time, updates the checklist after each step, fixes failures and
-continues until acceptance criteria are met or a concrete blocker remains.
-It updates AGENT_MEMORY.md with durable decisions and progress. Before risky
-multi-file edits it creates a named snapshot. It must not mark edits as done
-without running a relevant check, and must run the appropriate final tests.
-
-This workflow does not bypass the app's command-approval dialog: every exact
-Linux command still requires explicit user approval. Unsafe actions, missing
-permissions, unavailable tools and genuinely missing inputs remain valid
-blockers; task size alone is not.
-
-## Workspace syntax checker
-
-Run boxmeta check [PATH ...] before tests or attaching code deliverables.
-With no paths it scans the current workspace, excluding .git, virtual
-environments, caches and dependency/build output directories. It checks Python
-syntax with Python's parser (and Ruff when installed), JSON with the standard
-JSON parser, shell scripts with sh -n (and ShellCheck when installed), and
-JavaScript with node --check when Node.js is installed. Missing optional
-validators and unsupported languages are reported as skipped, never as passes.
-The command exits non-zero when a supported file has a syntax error or when no
-supported source files were found.

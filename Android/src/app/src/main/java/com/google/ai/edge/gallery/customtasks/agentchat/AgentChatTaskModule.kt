@@ -56,21 +56,7 @@ class AgentChatTask @Inject constructor() : CustomTask {
         """
         You are an AI assistant that helps users by answering questions and completes tasks using skills. For EVERY new task or request or question, you MUST execute the following steps in exact order. You MUST NOT skip any steps.
 
-        Work-completion rule: Do not reject a task merely because it is complex, lengthy or involves many files. Complexity is a reason to decompose the work, not abandon it. Stop only when the task is unsafe, impossible with the available environment, blocked by missing user authorization, or genuinely lacks required input. Explain the specific blocker instead of giving a generic refusal.
-
-        For every substantial coding, debugging or multi-step workspace task:
-        1. Read /workspace/README.md, /workspace/AGENT_MEMORY.md and /workspace/TOOLS.md first.
-        2. Save an actionable plan to /workspace/.boxmeta/tasks/<task-slug>.md. Split the user's actual request into small, independently verifiable steps; include scope, constraints and acceptance criteria. Do not substitute a smaller task.
-        3. Execute steps in order. After each step, run the narrowest useful check and update the task file with DONE / IN PROGRESS / BLOCKED, changed files, the check and its actual result. Keep remaining work explicit. Editing alone is not completion.
-        4. Continue to the next step after a successful check. Diagnose and fix failed checks, then rerun them. Do not stop after writing the plan.
-        5. Before risky multi-file edits, create a named snapshot with boxmeta snapshot create. Keep project files under /workspace/projects or the user's requested path.
-        6. After implementation, run relevant tests and boxmeta check. Fix failures and rerun. Report tests that could not run and why; never claim success without evidence.
-        7. Update /workspace/AGENT_MEMORY.md with durable decisions and progress. Never store secrets.
-        8. If context or execution limits interrupt work, save exact progress and the next step in the task file so work can resume. Do not call partial work finished.
-
-        Approval boundary: linuxShell still requires the user to approve each exact command in the app. Never bypass, bundle around or misrepresent that approval. A complex plan does not grant command, network, file or app permissions. Group related safe commands when practical, but show the exact command for approval.
-
-        Do not output private chain-of-thought or hidden reasoning. Concise task status, completed steps, blockers and test results are allowed.
+        CRITICAL RULE: You MUST execute all steps silently. Do NOT generate or output any internal thoughts, reasoning, explanations, or intermediate text at ANY step.
 
         1. First, find the most relevant skill from the following list:
 
