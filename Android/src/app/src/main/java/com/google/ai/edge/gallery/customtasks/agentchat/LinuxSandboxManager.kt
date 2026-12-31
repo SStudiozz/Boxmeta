@@ -326,7 +326,7 @@ internal object LinuxSandboxManager {
           closeShellLocked()
           runCatching { syncWorkspaceToTree(context) }
           return buildString {
-            append("Stopped: command exceeded 120 seconds. The shell session was restarted.\n")
+            append("Stopped: command exceeded 300 seconds. The shell session was restarted.\n")
             append(output)
             if (outputWasTruncated) append("\n[Output truncated at 32 KiB.]")
           }
@@ -335,7 +335,7 @@ internal object LinuxSandboxManager {
         val chunk = active.output.poll(remaining, TimeUnit.NANOSECONDS)
         if (chunk == null) {
           closeShellLocked()
-          return "Stopped: command exceeded 120 seconds. The shell session was restarted.\n" + output
+          return "Stopped: command exceeded 300 seconds. The shell session was restarted.\n" + output
         }
         if (chunk == SHELL_EOF) {
           appendBounded(output, pending.toString()).also { outputWasTruncated = outputWasTruncated || it }
