@@ -61,6 +61,27 @@ for root in map(Path, sys.argv[1:]):
                 path.write_text(normalized)
 PY
 
+# Waf also synthesizes Python source strings for compiler tasks. Normalize
+# those generated strings immediately before compilation; source-file
+# indentation cleanup alone cannot affect this runtime-generated code.
+python3 - "$TALLOC_DIR/third_party/waf/wafadmin/Task.py" <<'PY'
+from pathlib import Path
+import re
+import sys
+
+path = Path(sys.argv[1])
+source = path.read_text()
+source, count = re.subn(
+    r"(?m)^([ \\t]*)exec\\(c, dc\\)$",
+    lambda m: m.group(1) + "exec(compile(c.expandtabs(8), '<waf-task>', 'exec'), dc)",
+    source,
+    count=1,
+)
+if count != 1:
+    raise SystemExit("Could not patch generated Waf task indentation.")
+path.write_text(source)
+PY
+
 python3 - "$TALLOC_DIR/third_party/waf/wafadmin/Utils.py" "$TALLOC_DIR/third_party/waf/wafadmin/Options.py" <<'PY'
 from pathlib import Path
 import re
