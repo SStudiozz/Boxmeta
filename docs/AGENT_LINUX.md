@@ -29,7 +29,9 @@ it is not a direct filesystem mount.
 ## Resource controls
 
 The Linux panel exposes the Android-allowed CPU IDs and a configurable RAM cap
-in MiB (32–2048 MiB; default 150 MiB).
+in MiB (32–2048 MiB; default 150 MiB). Settings persist and are applied when
+the next shell session starts. Current values are written to
+/workspace/.boxmeta/resource-limits.
 
 - CPU: Boxmeta launches PRoot under Android's /system/bin/taskset with a
   single-CPU mask where that Android applet is available. Guest processes

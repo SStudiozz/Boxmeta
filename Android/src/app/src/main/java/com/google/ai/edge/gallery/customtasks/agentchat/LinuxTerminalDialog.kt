@@ -79,7 +79,7 @@ internal fun LinuxTerminalDialog(
         OutlinedTextField(
           value = memoryInput,
           onValueChange = {
-            memoryInput = it.filter(Char::isDigit).take(4)
+            memoryInput = it.filter { char -> char.isDigit() }.take(4)
             memoryInputError = false
           },
           modifier = Modifier.fillMaxWidth(),
@@ -100,7 +100,7 @@ internal fun LinuxTerminalDialog(
               onSaveMemoryLimit(value)
             }
           },
-          enabled = !busy && memoryInput.toIntOrNull() in 32..2048,
+          enabled = !busy && (memoryInput.toIntOrNull()?.let { it in 32..2048 } == true),
         ) { Text("Apply RAM limit") }
         Text("Choose a dedicated folder. Boxmeta receives persistent read/write access; files sync before and after commands. The workspace contains README.md, AGENT_MEMORY.md, TOOLS.md, projects/, notes/ and recovery snapshots.")
         Button(onClick = onChooseWorkspace, enabled = !busy) {

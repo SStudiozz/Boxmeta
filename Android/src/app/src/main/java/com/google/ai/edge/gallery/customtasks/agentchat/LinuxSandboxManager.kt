@@ -542,8 +542,11 @@ internal object LinuxSandboxManager {
       status
         echo "Workspace: ${'$'}ROOT"
         du -sh "${'$'}ROOT" 2>/dev/null || true
-        echo "Per-process limits: 150 MiB address space, 300 CPU seconds, 512 MiB max file size."
-        echo "Whole-guest RAM/swap quotas and CPU affinity are not enforceable by PRoot."
+        echo "Configured Linux resource limits:"
+        cat "$ROOT/.boxmeta/resource-limits" 2>/dev/null || echo "Resource settings are applied when the shell starts."
+        echo "RAM: sampled aggregate process-tree RSS plus per-process RLIMIT_AS."
+        echo "CPU: a single selected logical CPU where Android taskset is available."
+        echo "A private swap quota is unavailable through Android PRoot."
         ;;
       *)
         echo "Boxmeta Agent Linux helper"
@@ -568,9 +571,10 @@ internal object LinuxSandboxManager {
     Quick start: python3 --version; ffmpeg -version; git --version; boxmeta status;
     boxmeta snapshot create before-change.
 
-    Workspace admission budget: 5 GiB. Child processes receive a 150 MiB virtual
-    address-space limit, 300 CPU-second limit and 512 MiB maximum file size where
-    supported. These are per-process limits, not whole-guest quotas.
+    Workspace admission budget: 5 GiB. The configurable RAM ceiling is monitored
+    across the Linux process tree, with a matching per-process address-space cap.
+    CPU affinity is pinned to the selected logical CPU where supported. Guest
+    processes also receive 300 CPU-second and 512 MiB max-file-size limits.
   """
 
   private val AGENT_MEMORY_TEMPLATE = """
@@ -606,6 +610,7 @@ internal object LinuxSandboxManager {
     git status; curl -L URL -o file; wget URL; jq . data.json; tar/gzip/xz/zip;
     nano/less/tree/ps/top/htop; w3m https://example.com; boxmeta snapshot create NAME.
 
+    CPU affinity and RAM limits are visible in /workspace/.boxmeta/resource-limits.
     Packages can be added with apk add PACKAGE. Downloads require network access
     and remain subject to the Agent command-approval dialog. Android SDK/NDK and
     APK build toolchains are intentionally excluded.
@@ -664,6 +669,12 @@ internal object LinuxSandboxManager {
     val dollar = '$'
     val memoryLimitKb = memoryLimitMiB(context) * 1024
     val selectedCore = selectedCpuCore(context)
+    val resourceInfo = File(workspace(context), ".boxmeta/resource-limits")
+    resourceInfo.parentFile?.mkdirs()
+    resourceInfo.writeText(
+      "cpu_core=" + selectedCore + "\nmemory_limit_mib=" + memoryLimitMiB(context) + "\n" +
+        "ram_enforcement=sampled-process-tree-rss+RLIMIT_AS\n"
+    )
     val initScript = listOf(
       "saved_dir=" + dollar + "(cat /workspace/.boxmeta-cwd 2>/dev/null || printf /workspace)",
       "case \"" + dollar + "saved_dir\" in /*) ;; *) saved_dir=/workspace ;; esac",
