@@ -22,6 +22,7 @@ import java.security.MessageDigest
 import java.util.UUID
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.zip.GZIPInputStream
 import androidx.documentfile.provider.DocumentFile
 import kotlinx.coroutines.Dispatchers
@@ -57,6 +58,7 @@ internal object LinuxSandboxManager {
     val process: Process,
     val writer: BufferedWriter,
     val output: ArrayBlockingQueue<String>,
+    val memoryExceeded: AtomicBoolean = AtomicBoolean(false),
   )
   private val commandLock = Any()
   @Volatile private var shellSession: ShellSession? = null
@@ -359,6 +361,11 @@ internal object LinuxSandboxManager {
       val usedBytes = directoryBytesWithoutFollowingLinks(localWorkspace)
       check(usedBytes <= MAX_WORKSPACE_BYTES) { "Workspace exceeds the 5 GiB storage budget. Remove files or choose a larger storage location before running another command." }
       var session = shellSession
+      if (session?.memoryExceeded?.get() == true) {
+        closeShellLocked()
+        return "The previous Linux session was stopped because its process tree exceeded the configured " +
+          memoryLimitMiB(context) + " MiB RAM limit. The next command will start a fresh shell."
+      }
       if (session == null || !session.process.isAlive) {
         closeShellLocked()
         session = startShell(context)
@@ -388,8 +395,6 @@ internal object LinuxSandboxManager {
       val pending = StringBuilder()
       var outputWasTruncated = false
       val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(COMMAND_TIMEOUT_SECONDS)
-      val memoryLimitBytes = memoryLimitMiB(context).toLong() * 1024L * 1024L
-      var nextMemoryCheck = 0L
       while (true) {
         val remaining = deadline - System.nanoTime()
         if (remaining <= 0L) {
@@ -402,25 +407,15 @@ internal object LinuxSandboxManager {
           }
         }
 
-        val now = System.nanoTime()
-        if (now >= nextMemoryCheck) {
-          nextMemoryCheck = now + TimeUnit.MILLISECONDS.toNanos(250)
-          val usage = processTreeUsage(active.process.pid().toInt())
-          if (usage != null && usage.rssBytes > memoryLimitBytes) {
-            killProcessTree(active.process, usage.pids)
-            closeShellLocked()
-            runCatching { syncWorkspaceToTree(context) }
-            return buildString {
-              append("Stopped: Linux process tree exceeded the configured ")
-              append(memoryLimitMiB(context)).append(" MiB RAM limit (sampled ")
-              append(usage.rssBytes / (1024L * 1024L)).append(" MiB). The shell was restarted.\n")
-              append(output)
-            }
-          }
-        }
         val pollFor = minOf(remaining, TimeUnit.MILLISECONDS.toNanos(250))
         val chunk = active.output.poll(pollFor, TimeUnit.NANOSECONDS)
         if (chunk == null) {
+          if (active.memoryExceeded.get()) {
+            closeShellLocked()
+            runCatching { syncWorkspaceToTree(context) }
+            return "Stopped: Linux process tree exceeded the configured " +
+              memoryLimitMiB(context) + " MiB RAM limit. The complete shell process tree was stopped."
+          }
           if (System.nanoTime() >= deadline) {
             closeShellLocked()
             return "Stopped: command exceeded 300 seconds. The shell session was restarted.\n" + output
@@ -429,8 +424,13 @@ internal object LinuxSandboxManager {
         }
         if (chunk == SHELL_EOF) {
           appendBounded(output, pending.toString()).also { outputWasTruncated = outputWasTruncated || it }
+          val exceededMemory = active.memoryExceeded.get()
           closeShellLocked()
           runCatching { syncWorkspaceToTree(context) }
+          if (exceededMemory) {
+            return "Stopped: Linux process tree exceeded the configured " +
+              memoryLimitMiB(context) + " MiB RAM limit. The complete shell process tree was stopped."
+          }
           return buildString {
             append("The Linux shell exited before returning a command status.\n")
             append(output)
@@ -685,6 +685,7 @@ internal object LinuxSandboxManager {
     val dollar = '$'
     val memoryLimitKb = memoryLimitMiB(context) * 1024
     val selectedCore = selectedCpuCore(context)
+    val memoryLimitBytes = memoryLimitMiB(context).toLong() * 1024L * 1024L
     val resourceInfo = File(workspace(context), ".boxmeta/resource-limits")
     resourceInfo.parentFile?.mkdirs()
     resourceInfo.writeText(
@@ -739,6 +740,26 @@ internal object LinuxSandboxManager {
     val process = builder.start()
     val queue = ArrayBlockingQueue<String>(16)
     val writer = BufferedWriter(java.io.OutputStreamWriter(process.outputStream, Charsets.UTF_8))
+    val session = ShellSession(process = process, writer = writer, output = queue)
+    val memoryGuard = Thread({
+      while (process.isAlive && !session.memoryExceeded.get()) {
+        val usage = runCatching { processTreeUsage(process.pid().toInt()) }.getOrNull()
+        if (usage != null && usage.rssBytes > memoryLimitBytes &&
+          session.memoryExceeded.compareAndSet(false, true)
+        ) {
+          killProcessTree(process, usage.pids)
+          break
+        }
+        try {
+          Thread.sleep(250)
+        } catch (_: InterruptedException) {
+          break
+        }
+      }
+    }, "BoxLinuxMemoryGuard").apply {
+      isDaemon = true
+      start()
+    }
     val reader = Thread({
       try {
         InputStreamReader(process.inputStream, Charsets.UTF_8).use { input ->
@@ -758,7 +779,7 @@ internal object LinuxSandboxManager {
       isDaemon = true
       start()
     }
-    return ShellSession(process = process, writer = writer, output = queue)
+    return session
   }
 
   private fun closeShellLocked() {
