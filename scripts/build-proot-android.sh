@@ -39,9 +39,27 @@ TALLOC_DIR="$WORK_DIR/build/talloc-2.1.14"
 # Convert both Waf itself and talloc's legacy Samba build helpers. The latter
 # are Python-2-era too (for example, wafsamba.py contains 0755 literals).
 mapfile -d '' LEGACY_PY_FILES < <(
-    find "$TALLOC_DIR/third_party/waf" "$TALLOC_DIR/buildtools" -type f -name '*.py' -print0
+    find "$TALLOC_DIR/third_party/waf" "$TALLOC_DIR/buildtools" -type f \\( -name '*.py' -o -name 'wscript' -o -name 'wscript_*' \\) -print0
 )
 python3 -m lib2to3 -x import -w -n "$TALLOC_DIR/buildtools/bin/waf" "${LEGACY_PY_FILES[@]}"
+
+# Waf loads extensionless wscript files as Python modules. Normalize their
+# indentation after conversion so legacy tabs cannot trigger TabError.
+python3 - "$TALLOC_DIR/third_party/waf" "$TALLOC_DIR/buildtools" <<'PY'
+from pathlib import Path
+import sys
+
+for root in map(Path, sys.argv[1:]):
+    for path in root.rglob("*"):
+        if path.is_file() and (path.suffix == ".py" or path.name == "wscript" or path.name.startswith("wscript_")):
+            try:
+                source = path.read_text()
+            except UnicodeDecodeError:
+                continue
+            normalized = source.expandtabs(8)
+            if normalized != source:
+                path.write_text(normalized)
+PY
 
 python3 - "$TALLOC_DIR/third_party/waf/wafadmin/Utils.py" "$TALLOC_DIR/third_party/waf/wafadmin/Options.py" <<'PY'
 from pathlib import Path
