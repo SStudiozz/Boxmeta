@@ -266,7 +266,12 @@ class AgentTools() : ToolSet {
     description = "Runs one Linux shell command in Boxmeta's private Alpine workspace. " +
       "Every command requires the user's explicit approval in the app. " +
       "The workspace must first be installed from the Agent Linux terminal. " +
-      "Commands operate inside /workspace and do not receive Android storage mounts."
+      "A persistent shell preserves the working directory and shell state across calls. " +
+      "Use it for Python 3/pip, FFmpeg, Git, curl/wget, jq, Bash, file operations, " +
+      "HTML retrieval and inspection, w3m text browsing, snapshots and project work. " +
+      "Read /workspace/README.md, AGENT_MEMORY.md and TOOLS.md before project work; " +
+      "update AGENT_MEMORY.md with durable progress. Commands operate inside /workspace " +
+      "and do not receive Android storage mounts. Each exact command is shown for user approval."
   )
   fun linuxShell(
     @ToolParam(description = "The exact shell command to run, up to 4096 characters.") command: String,
@@ -285,7 +290,7 @@ class AgentTools() : ToolSet {
       val action = RunLinuxCommandAgentAction(command = requested)
       try {
         _actionChannel.send(action)
-        val output = withTimeout(150_000L) { action.result.await() }
+        val output = withTimeout(360_000L) { action.result.await() }
         if (output == "Command denied by the user.") {
           mapOf("status" to "denied", "command" to requested)
         } else {

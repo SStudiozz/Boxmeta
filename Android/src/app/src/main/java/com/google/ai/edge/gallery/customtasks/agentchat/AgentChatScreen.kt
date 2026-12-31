@@ -441,7 +441,7 @@ fun AgentChatScreen(
       ) {
         FilledTonalButton(onClick = {
           linuxStatus = if (LinuxSandboxManager.isInstalled(context)) {
-            "Alpine Linux 3.25.1 is installed. /workspace is persistent."
+            "Alpine Linux 3.25.1 is installed. /workspace is persistent.\n" + LinuxSandboxManager.resourceDiagnostics(context)
           } else {
             "Alpine Linux is not installed yet."
           }
@@ -535,6 +535,10 @@ fun AgentChatScreen(
           command = command,
           fromTerminal = true,
         )
+      },
+      onStopSession = {
+        LinuxSandboxManager.stopSession()
+        linuxStatus = "Background Linux session stopped."
       },
       onDismiss = { showLinuxTerminal = false },
     )

@@ -37,6 +37,7 @@ internal fun LinuxTerminalDialog(
   onChooseWorkspace: () -> Unit,
   onInstall: () -> Unit,
   onRunCommand: (String) -> Unit,
+  onStopSession: () -> Unit,
   onDismiss: () -> Unit,
 ) {
   var command by remember { mutableStateOf("") }
@@ -103,6 +104,9 @@ internal fun LinuxTerminalDialog(
           enabled = !busy && (memoryInput.toIntOrNull()?.let { it in 32..2048 } == true),
         ) { Text("Apply RAM limit") }
         Text("Choose a dedicated folder. Boxmeta receives persistent read/write access; files sync before and after commands. The workspace contains README.md, AGENT_MEMORY.md, TOOLS.md, projects/, notes/ and recovery snapshots.")
+        Button(onClick = onStopSession, enabled = !busy) {
+          Text("Stop background Linux session")
+        }
         Button(onClick = onChooseWorkspace, enabled = !busy) {
           Text("Choose workspace folder")
         }

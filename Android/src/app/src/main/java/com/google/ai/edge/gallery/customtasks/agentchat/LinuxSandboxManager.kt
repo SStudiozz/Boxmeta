@@ -49,19 +49,25 @@ internal object LinuxSandboxManager {
   private const val RESOURCE_PREFS = "agent_linux_resources"
   private const val CPU_CORE_KEY = "cpu_core"
   private const val MEMORY_MIB_KEY = "memory_mib"
+  private const val SWAP_MIB_KEY = "swap_mib"
   private const val DEFAULT_MEMORY_MIB = 150
   private const val MIN_MEMORY_MIB = 32
   private const val MAX_MEMORY_MIB = 2048
-  private const val TOOLS_VERSION = "alpine-$ALPINE_VERSION-box-tools-2"
+  private const val DEFAULT_SWAP_MIB = 1200
+  private const val MIN_SWAP_MIB = 0
+  private const val MAX_SWAP_MIB = 4096
+  private const val TOOLS_VERSION = "alpine-$ALPINE_VERSION-box-tools-3"
   private const val SHELL_EOF = "\u0000BOXMETA_SHELL_EOF"
   private data class ShellSession(
     val process: Process,
     val writer: BufferedWriter,
     val output: ArrayBlockingQueue<String>,
+    val cgroupDirectory: File? = null,
     val memoryExceeded: AtomicBoolean = AtomicBoolean(false),
   )
   private val commandLock = Any()
   @Volatile private var shellSession: ShellSession? = null
+  @Volatile private var serviceContext: Context? = null
 
   private fun base(context: Context) = File(context.noBackupFilesDir, "agent-linux")
   private fun rootFs(context: Context) = File(base(context), "rootfs")
@@ -127,6 +133,118 @@ internal object LinuxSandboxManager {
     }
     check(context.getSharedPreferences(RESOURCE_PREFS, Context.MODE_PRIVATE)
       .edit().putInt(MEMORY_MIB_KEY, memoryMiB).commit()) { "Could not save the Linux RAM limit." }
+    synchronized(commandLock) { closeShellLocked() }
+  }
+
+
+  fun swapLimitMiB(context: Context): Int =
+    context.getSharedPreferences(RESOURCE_PREFS, Context.MODE_PRIVATE)
+      .getInt(SWAP_MIB_KEY, DEFAULT_SWAP_MIB).coerceIn(MIN_SWAP_MIB, MAX_SWAP_MIB)
+
+  fun setSwapLimitMiB(context: Context, swapMiB: Int) {
+    require(swapMiB in MIN_SWAP_MIB..MAX_SWAP_MIB) {
+      "Swap limit must be between $MIN_SWAP_MIB and $MAX_SWAP_MIB MiB."
+    }
+    check(context.getSharedPreferences(RESOURCE_PREFS, Context.MODE_PRIVATE)
+      .edit().putInt(SWAP_MIB_KEY, swapMiB).commit()) { "Could not save the Linux swap limit." }
+    synchronized(commandLock) { closeShellLocked() }
+  }
+
+  private data class CgroupLocation(val current: File)
+
+  private fun cgroupV2Location(): CgroupLocation? = runCatching {
+    val processPath = File("/proc/self/cgroup").readLines()
+      .firstOrNull { it.startsWith("0::") }?.substringAfter("0::")?.trim()
+      ?: return null
+    val mountLine = File("/proc/self/mountinfo").readLines().firstOrNull { line ->
+      val separator = line.indexOf(" - ")
+      separator > 0 && line.substring(separator + 3).startsWith("cgroup2 ")
+    } ?: return null
+    val left = mountLine.substringBefore(" - ").split(' ')
+    fun decode(value: String) = value.replace("\\040", " ").replace("\\011", "\t")
+      .replace("\\134", "\\")
+    val mountRoot = decode(left.getOrNull(3) ?: return null).trimEnd('/').ifEmpty { "/" }
+    val mountPoint = File(decode(left.getOrNull(4) ?: return null))
+    val relative = when {
+      mountRoot == "/" -> processPath.trimStart('/')
+      processPath == mountRoot -> ""
+      processPath.startsWith(mountRoot.trimEnd('/') + "/") ->
+        processPath.removePrefix(mountRoot).trimStart('/')
+      else -> return null
+    }
+    CgroupLocation(File(mountPoint, relative))
+  }.getOrNull()
+
+  private fun readControl(file: File): String? =
+    runCatching { if (file.canRead()) file.readText().trim() else null }.getOrNull()
+
+  private fun writeControl(file: File, value: String): Boolean =
+    runCatching { file.writeText(value); true }.getOrDefault(false)
+
+  private fun cgroupDiagnostics(): String {
+    val location = cgroupV2Location()
+      ?: return "cgroup_v2=unavailable\n"
+    val current = location.current
+    val controllers = readControl(File(current, "cgroup.controllers")).orEmpty()
+    val enabled = readControl(File(current, "cgroup.subtree_control")).orEmpty()
+    val available = "memory" in controllers.split(Regex("\\s+"))
+    val delegated = "memory" in enabled.split(Regex("\\s+"))
+    return buildString {
+      append("cgroup_v2=mounted\n")
+      append("cgroup_memory_controller_available=").append(available).append('\n')
+      append("cgroup_memory_controller_delegated=").append(delegated).append('\n')
+      append("cgroup_memory_current_bytes=").append(readControl(File(current, "memory.current")) ?: "unreadable").append('\n')
+      append("cgroup_memory_max_bytes=").append(readControl(File(current, "memory.max")) ?: "unreadable").append('\n')
+      append("cgroup_swap_current_bytes=").append(readControl(File(current, "memory.swap.current")) ?: "unavailable").append('\n')
+      append("cgroup_swap_max_bytes=").append(readControl(File(current, "memory.swap.max")) ?: "unavailable").append('\n')
+      append("sandbox_cgroup_available=").append(available && delegated && File(current, "memory.swap.max").exists()).append('\n')
+    }
+  }
+
+  private fun createSandboxCgroup(context: Context): File? {
+    val parent = cgroupV2Location()?.current ?: return null
+    val controllers = readControl(File(parent, "cgroup.controllers")).orEmpty()
+    if ("memory" !in controllers.split(Regex("\\s+"))) return null
+    val subtreeControl = File(parent, "cgroup.subtree_control")
+    var enabled = readControl(subtreeControl).orEmpty()
+    if ("memory" !in enabled.split(Regex("\\s+"))) {
+      // Only enable the controller when the parent is empty. cgroup v2's
+      // no-internal-process rule forbids enabling domain controllers in a
+      // populated non-root cgroup; never move or modify the Android app process.
+      val parentProcesses = readControl(File(parent, "cgroup.procs"))
+      if (parentProcesses.isNullOrBlank() && writeControl(subtreeControl, "+memory")) {
+        enabled = readControl(subtreeControl).orEmpty()
+      }
+    }
+    if ("memory" !in enabled.split(Regex("\\s+"))) return null
+    val child = File(parent, "boxmeta-sandbox-" + android.os.Process.myPid() + "-" + UUID.randomUUID().toString().take(8))
+    if (!child.mkdir()) return null
+    val memoryBytes = memoryLimitMiB(context).toLong() * 1024L * 1024L
+    val swapBytes = swapLimitMiB(context).toLong() * 1024L * 1024L
+    val configured = writeControl(File(child, "memory.max"), memoryBytes.toString()) &&
+      File(child, "memory.swap.max").exists() &&
+      writeControl(File(child, "memory.swap.max"), swapBytes.toString())
+    if (!configured) {
+      child.delete()
+      return null
+    }
+    return child
+  }
+
+  private fun destroySandboxCgroup(directory: File?) {
+    if (directory == null) return
+    writeControl(File(directory, "cgroup.kill"), "1")
+    runCatching { directory.delete() }
+  }
+
+  fun resourceDiagnostics(context: Context): String = buildString {
+    append("cpu_core=").append(selectedCpuCore(context)).append('\n')
+    append("memory_limit_mib=").append(memoryLimitMiB(context)).append('\n')
+    append("swap_limit_mib=").append(swapLimitMiB(context)).append('\n')
+    append(cgroupDiagnostics())
+  }
+
+  fun stopSession() {
     synchronized(commandLock) { closeShellLocked() }
   }
 
@@ -383,7 +501,7 @@ internal object LinuxSandboxManager {
         active.writer.newLine()
         active.writer.write("pwd > /workspace/.boxmeta-cwd")
         active.writer.newLine()
-        active.writer.write("printf '\\n" + marker + "%s\\n' \"\u0024status\"")
+        active.writer.write("printf '\\n" + marker + "%s\\n' \"\\u0024status\"")
         active.writer.newLine()
         active.writer.flush()
       } catch (error: Exception) {
@@ -483,12 +601,12 @@ internal object LinuxSandboxManager {
       return "Alpine Linux $ALPINE_VERSION and the built-in toolset are already installed."
     }
     ensureWorkspaceScaffold(context)
-    val command = "apk add --no-cache python3 py3-pip ffmpeg git curl wget jq bash coreutils findutils grep sed gawk tar gzip xz zip unzip nano less file tree procps htop openssl ca-certificates w3m util-linux-misc"
+    val command = "apk add --no-cache python3 py3-pip py3-beautifulsoup4 py3-lxml ffmpeg git curl wget jq bash coreutils findutils grep sed gawk tar gzip xz zip unzip nano less file tree procps htop openssl ca-certificates w3m util-linux-misc"
     val result = runCommand(context, command)
     if (result.startsWith("Exit code: 0")) {
       marker.writeText(TOOLS_VERSION)
       synchronized(commandLock) { closeShellLocked() }
-      return "Alpine Linux $ALPINE_VERSION ready. Installed Python 3, pip, FFmpeg, Git, taskset and utilities."
+      return "Alpine Linux $ALPINE_VERSION ready. Installed Python 3, pip, BeautifulSoup, lxml, FFmpeg, Git, taskset and utilities."
     }
     return "Alpine is installed, but built-in tools could not be installed. Connect to the internet and run: $command\n$result"
   }
@@ -554,9 +672,9 @@ internal object LinuxSandboxManager {
         du -sh "${'$'}ROOT" 2>/dev/null || true
         echo "Configured Linux resource limits:"
         cat "$ROOT/.boxmeta/resource-limits" 2>/dev/null || echo "Resource settings are applied when the shell starts."
-        echo "RAM: continuous process-tree PSS (RSS fallback) plus per-process RLIMIT_AS."
+        echo "Resource diagnostics:"
+        cat "$ROOT/.boxmeta/resource-limits" 2>/dev/null || true
         echo "CPU: a single selected logical CPU where Android taskset is available."
-        echo "A private swap quota is unavailable through Android PRoot."
         ;;
       *)
         echo "Boxmeta Agent Linux helper"
@@ -581,8 +699,9 @@ internal object LinuxSandboxManager {
     Quick start: python3 --version; ffmpeg -version; git --version; boxmeta status;
     boxmeta snapshot create before-change.
 
-    Workspace admission budget: 5 GiB. The configurable RAM ceiling is monitored
-    across the Linux process tree, with a matching per-process address-space cap.
+    Workspace admission budget: 5 GiB. RAM and swap use cgroup v2 hard limits
+    when Android delegates the memory controller; otherwise RAM uses sampled
+    process-tree PSS/RSS plus RLIMIT_AS and isolated swap is unavailable.
     CPU affinity is pinned to the selected logical CPU where supported. Guest
     processes also receive 300 CPU-second and 512 MiB max-file-size limits.
   """
@@ -612,19 +731,22 @@ internal object LinuxSandboxManager {
   private val WORKSPACE_TOOLS = """
     # Installed tools
 
-    First-time setup installs Python 3, pip, FFmpeg, Git, curl, wget, jq, Bash,
+    First-time setup installs Python 3, pip, BeautifulSoup, lxml, FFmpeg, Git, curl, wget, jq, Bash,
     coreutils, findutils, grep, sed, gawk, tar, gzip, xz, zip, unzip, nano, less,
     file, tree, procps, htop, OpenSSL, CA certificates, w3m and util-linux-misc
     (taskset for CPU affinity fallback).
 
-    Examples: python3 script.py; python3 -m pip; ffmpeg -i input.mp4 output.mp3;
+    Examples: python3 script.py; python3 -m pip; parse HTML with bs4/lxml;
+    render pages as text with w3m -dump URL; ffmpeg -i input.mp4 output.mp3;
     git status; curl -L URL -o file; wget URL; jq . data.json; tar/gzip/xz/zip;
     nano/less/tree/ps/top/htop; w3m https://example.com; boxmeta snapshot create NAME.
 
-    CPU affinity and RAM limits are visible in /workspace/.boxmeta/resource-limits.
-    Packages can be added with apk add PACKAGE. Downloads require network access
-    and remain subject to the Agent command-approval dialog. Android SDK/NDK and
-    APK build toolchains are intentionally excluded.
+    CPU, RAM and swap settings plus cgroup diagnostics are visible in
+    /workspace/.boxmeta/resource-limits. The Agent can use linuxShell for
+    approved commands, Python, BeautifulSoup/lxml HTML inspection, w3m text
+    browsing, FFmpeg, Git, downloads and project files.
+    Downloads require network access and user command approval. Android SDK/NDK
+    and APK build toolchains are intentionally excluded.
   """
 
   private val WORKSPACE_META_README = """
@@ -696,9 +818,9 @@ internal object LinuxSandboxManager {
     val memoryLimitBytes = memoryLimitMiB(context).toLong() * 1024L * 1024L
     val resourceInfo = File(workspace(context), ".boxmeta/resource-limits")
     resourceInfo.parentFile?.mkdirs()
-    resourceInfo.writeText(
-      "cpu_core=" + selectedCore + "\nmemory_limit_mib=" + memoryLimitMiB(context) + "\n" +
-        "ram_enforcement=continuous-process-tree-pss-fallback-rss+RLIMIT_AS\n"
+    resourceInfo.writeText(resourceDiagnostics(context) +
+      "ram_enforcement=cgroup-v2-memory.max-when-delegated;otherwise-process-tree-pss+RLIMIT_AS\n" +
+      "swap_enforcement=cgroup-v2-memory.swap.max-when-delegated;otherwise-unavailable\n"
     )
     val initScript = listOf(
       "saved_dir=" + dollar + "(cat /workspace/.boxmeta-cwd 2>/dev/null || printf /workspace)",
@@ -738,7 +860,25 @@ internal object LinuxSandboxManager {
     } else {
       command.addAll(listOf("/bin/sh", "-c", initScript))
     }
-    val builder = ProcessBuilder(command)
+    serviceContext = context.applicationContext
+    try {
+      LinuxSandboxForegroundService.start(context)
+    } catch (error: Exception) {
+      serviceContext = null
+      throw IllegalStateException("Could not start the persistent Linux foreground service.", error)
+    }
+    val cgroupDirectory = createSandboxCgroup(context)
+    val launchGate = File(base(context), "linux-launch-" + UUID.randomUUID().toString() + ".ready")
+    launchGate.parentFile?.mkdirs()
+    launchGate.delete()
+    val launchCommand = if (cgroupDirectory != null) {
+      mutableListOf(
+        "/system/bin/sh", "-c",
+        "gate=\$1; shift; while [ ! -e \"\$gate\" ]; do /system/bin/sleep 0.05; done; exec \"\$@\"",
+        "boxmeta-cgroup-launcher", launchGate.absolutePath,
+      ).apply { addAll(command) }
+    } else command
+    val builder = ProcessBuilder(launchCommand)
     builder.directory(guest)
     builder.redirectErrorStream(true)
     builder.environment().apply {
@@ -748,17 +888,58 @@ internal object LinuxSandboxManager {
       put("LANG", "C.UTF-8")
       put("LD_LIBRARY_PATH", context.applicationInfo.nativeLibraryDir)
     }
-    val process = builder.start()
+    val process = try {
+      builder.start()
+    } catch (error: Exception) {
+      destroySandboxCgroup(cgroupDirectory)
+      serviceContext?.let { runCatching { LinuxSandboxForegroundService.stop(it) } }
+      serviceContext = null
+      throw error
+    }
+    var cgroupActive = false
+    if (cgroupDirectory != null) {
+      cgroupActive = writeControl(File(cgroupDirectory, "cgroup.procs"), process.pid().toString())
+      if (!cgroupActive) destroySandboxCgroup(cgroupDirectory)
+      val gateReleased = runCatching { launchGate.createNewFile() }.getOrDefault(false)
+      if (!gateReleased) {
+        runCatching { process.destroyForcibly() }
+        destroySandboxCgroup(cgroupDirectory)
+        serviceContext?.let { runCatching { LinuxSandboxForegroundService.stop(it) } }
+        serviceContext = null
+        throw IllegalStateException("Could not release the Linux sandbox launcher gate.")
+      }
+    }
+    val activeCgroup = cgroupDirectory.takeIf { cgroupActive }
+    if (activeCgroup != null) {
+      resourceInfo.appendText(
+        "session_cgroup=active\n" +
+          "session_memory_max_bytes=" + (readControl(File(activeCgroup, "memory.max")) ?: "unreadable") + "\n" +
+          "session_swap_max_bytes=" + (readControl(File(activeCgroup, "memory.swap.max")) ?: "unreadable") + "\n"
+      )
+    } else {
+      resourceInfo.appendText("session_cgroup=unavailable;using-fallback\n")
+    }
+    launchGate.delete()
     val queue = ArrayBlockingQueue<String>(16)
     val writer = BufferedWriter(java.io.OutputStreamWriter(process.outputStream, Charsets.UTF_8))
-    val session = ShellSession(process = process, writer = writer, output = queue)
+    val session = ShellSession(
+      process = process, writer = writer, output = queue, cgroupDirectory = activeCgroup,
+    )
     val memoryGuard = Thread({
       while (process.isAlive && !session.memoryExceeded.get()) {
-        val usage = runCatching { processTreeUsage(process.pid().toInt()) }.getOrNull()
-        if (usage != null && usage.memoryBytes > memoryLimitBytes &&
+        val cgroupUsage = activeCgroup?.let { readControl(File(it, "memory.current"))?.toLongOrNull() }
+        val processUsage = if (activeCgroup == null) {
+          runCatching { processTreeUsage(process.pid().toInt()) }.getOrNull()?.memoryBytes
+        } else null
+        val measuredBytes = cgroupUsage ?: processUsage
+        if (measuredBytes != null && measuredBytes > memoryLimitBytes &&
           session.memoryExceeded.compareAndSet(false, true)
         ) {
-          killProcessTree(process, usage.pids)
+          if (activeCgroup != null) writeControl(File(activeCgroup, "cgroup.kill"), "1")
+          else {
+            val usage = runCatching { processTreeUsage(process.pid().toInt()) }.getOrNull()
+            killProcessTree(process, usage?.pids.orEmpty())
+          }
           break
         }
         try {
@@ -794,11 +975,22 @@ internal object LinuxSandboxManager {
   }
 
   private fun closeShellLocked() {
-    val session = shellSession ?: return
+    val session = shellSession
+    if (session == null) {
+      serviceContext?.let { runCatching { LinuxSandboxForegroundService.stop(it) } }
+      serviceContext = null
+      return
+    }
     shellSession = null
     val pids = processTreeUsage(session.process.pid().toInt())?.pids.orEmpty()
     runCatching { session.writer.close() }
+    if (session.cgroupDirectory != null) {
+      writeControl(File(session.cgroupDirectory, "cgroup.kill"), "1")
+    }
     killProcessTree(session.process, pids)
+    destroySandboxCgroup(session.cgroupDirectory)
+    serviceContext?.let { runCatching { LinuxSandboxForegroundService.stop(it) } }
+    serviceContext = null
   }
 
   private fun appendBounded(target: StringBuilder, value: String): Boolean {
