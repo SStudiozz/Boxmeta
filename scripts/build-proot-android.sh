@@ -151,6 +151,20 @@ echo "BOXMETA_COMPILER_WRAPPER_END"
 echo "BOXMETA_DIRECT_CC_PROBE_BEGIN"
 "$CC" -dM -E - </dev/null >/dev/null
 echo "BOXMETA_DIRECT_CC_PROBE_PASSED"
+# Trace the actual argv received by the NDK compiler, not only Waf's Python list.
+cat > "$WORK_DIR/cc-argv-trace" <<'CC_TRACE'
+#!/usr/bin/env bash
+{
+  printf 'BOXMETA_ACTUAL_CLANG_ARGV_BEGIN'
+  printf ' <%q>' "$@"
+  printf '\\nBOXMETA_ACTUAL_CLANG_ARGV_END\\n'
+} >&2
+exec "$BOXMETA_REAL_CC" "$@"
+CC_TRACE
+chmod +x "$WORK_DIR/cc-argv-trace"
+export BOXMETA_REAL_CC="$CC"
+export CC="$WORK_DIR/cc-argv-trace"
+echo "BOXMETA_CC_TRACE_WRAPPER=$CC"
 '''
 if make_talloc.count(needle) != 1:
     raise SystemExit("Could not insert the direct compiler probe after set-arch.")
