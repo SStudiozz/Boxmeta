@@ -554,7 +554,7 @@ internal object LinuxSandboxManager {
         du -sh "${'$'}ROOT" 2>/dev/null || true
         echo "Configured Linux resource limits:"
         cat "$ROOT/.boxmeta/resource-limits" 2>/dev/null || echo "Resource settings are applied when the shell starts."
-        echo "RAM: sampled aggregate process-tree RSS plus per-process RLIMIT_AS."
+        echo "RAM: continuous process-tree PSS (RSS fallback) plus per-process RLIMIT_AS."
         echo "CPU: a single selected logical CPU where Android taskset is available."
         echo "A private swap quota is unavailable through Android PRoot."
         ;;
@@ -690,7 +690,7 @@ internal object LinuxSandboxManager {
     resourceInfo.parentFile?.mkdirs()
     resourceInfo.writeText(
       "cpu_core=" + selectedCore + "\nmemory_limit_mib=" + memoryLimitMiB(context) + "\n" +
-        "ram_enforcement=sampled-process-tree-rss+RLIMIT_AS\n"
+        "ram_enforcement=continuous-process-tree-pss-fallback-rss+RLIMIT_AS\n"
     )
     val initScript = listOf(
       "saved_dir=" + dollar + "(cat /workspace/.boxmeta-cwd 2>/dev/null || printf /workspace)",

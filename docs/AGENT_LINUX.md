@@ -39,10 +39,10 @@ the next shell session starts. Current values are written to
   inherit the affinity. If the host applet is absent, Alpine util-linux-misc
   taskset pins the guest shell and its descendants.
 - RAM: the guest shell applies RLIMIT_AS (ulimit -v) to child processes. Boxmeta
-  samples resident memory for the PRoot process tree every 250 ms and forcibly
-  stops the Linux session if aggregate RSS exceeds the configured cap. This is
-  sampled enforcement, not a cgroup limit; brief overshoot between samples is
-  possible.
+  continuously samples process-tree PSS (falling back to RSS when needed) every
+  250 ms, including while the shell is idle, and forcibly stops the Linux session
+  if aggregate guest memory exceeds the configured cap. This is sampled
+  enforcement, not a cgroup limit; brief overshoot between samples is possible.
 - CPU time: guest processes inherit a 300-second RLIMIT_CPU limit.
 - Workspace: commands are refused when the current workspace is already above
   5 GiB. A post-command warning is emitted if a command crosses the budget;
