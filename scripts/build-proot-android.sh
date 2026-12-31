@@ -169,18 +169,34 @@ echo "BOXMETA_COMPILER_WRAPPER_END"
 echo "BOXMETA_DIRECT_CC_PROBE_BEGIN"
 "$CC" -dM -E - </dev/null >/dev/null
 echo "BOXMETA_DIRECT_CC_PROBE_PASSED"
-# Trace the actual argv received by the NDK compiler, not only Waf's Python list.
+# Trace the actual compiler argv, exit status, stdout, and stderr. Waf captures
+# subprocess output, so persist it to a file and print it if configuration fails.
+export BOXMETA_REAL_CC="$CC"
+export BOXMETA_CC_TRACE_LOG="$WORK_DIR/compiler-probe.log"
+: > "$BOXMETA_CC_TRACE_LOG"
 cat > "$WORK_DIR/cc-argv-trace" <<'CC_TRACE'
 #!/usr/bin/env bash
+set +e
 {
   printf 'BOXMETA_ACTUAL_CLANG_ARGV_BEGIN'
   printf ' <%q>' "$@"
-  printf '\\nBOXMETA_ACTUAL_CLANG_ARGV_END\\n'
-} >&2
-exec "$BOXMETA_REAL_CC" "$@"
+  printf '\\n'
+} >> "$BOXMETA_CC_TRACE_LOG"
+"$BOXMETA_REAL_CC" "$@" > "$WORK_DIR/compiler-probe.stdout" 2> "$WORK_DIR/compiler-probe.stderr"
+status=$?
+{
+  printf 'BOXMETA_ACTUAL_CLANG_EXIT=%s\\n' "$status"
+  printf '%s\\n' '--- compiler stderr ---'
+  cat "$WORK_DIR/compiler-probe.stderr"
+  printf '%s\\n' '--- compiler stdout ---'
+  cat "$WORK_DIR/compiler-probe.stdout"
+  printf '%s\\n' '--- end compiler probe ---'
+} >> "$BOXMETA_CC_TRACE_LOG"
+cat "$WORK_DIR/compiler-probe.stdout"
+cat "$WORK_DIR/compiler-probe.stderr" >&2
+exit "$status"
 CC_TRACE
 chmod +x "$WORK_DIR/cc-argv-trace"
-export BOXMETA_REAL_CC="$CC"
 export CC="$WORK_DIR/cc-argv-trace"
 echo "BOXMETA_CC_TRACE_WRAPPER=$CC"
 '''
@@ -218,7 +234,12 @@ subprocess.Popen = _TracePopen
 PYTRACE
 export PYTHONPATH="$TRACE_PY_DIR${PYTHONPATH:+:$PYTHONPATH}"
 export WORK_DIR
-./make-talloc-static.sh
+if ! ./make-talloc-static.sh; then
+    echo "BOXMETA_COMPILER_PROBE_LOG_BEGIN"
+    cat "$WORK_DIR/compiler-probe.log" 2>/dev/null || true
+    echo "BOXMETA_COMPILER_PROBE_LOG_END"
+    exit 1
+fi
 ./make-proot-for-apk.sh
 
 OUTPUT_DIR="$WORK_DIR/build/root-aarch64/root-apk/bin"
