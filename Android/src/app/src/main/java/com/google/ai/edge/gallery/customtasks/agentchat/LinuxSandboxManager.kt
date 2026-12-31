@@ -51,6 +51,7 @@ internal object LinuxSandboxManager {
   private const val DEFAULT_MEMORY_MIB = 150
   private const val MIN_MEMORY_MIB = 32
   private const val MAX_MEMORY_MIB = 2048
+  private const val TOOLS_VERSION = "alpine-$ALPINE_VERSION-box-tools-2"
   private const val SHELL_EOF = "\u0000BOXMETA_SHELL_EOF"
   private data class ShellSession(
     val process: Process,
@@ -468,15 +469,16 @@ internal object LinuxSandboxManager {
 
   private fun installBuiltinTools(context: Context): String {
     val marker = File(base(context), ".tools-installed")
-    if (marker.isFile && marker.readText().trim() == "alpine-$ALPINE_VERSION") {
+    if (marker.isFile && marker.readText().trim() == TOOLS_VERSION) {
       return "Alpine Linux $ALPINE_VERSION and the built-in toolset are already installed."
     }
     ensureWorkspaceScaffold(context)
-    val command = "apk add --no-cache python3 py3-pip ffmpeg git curl wget jq bash coreutils findutils grep sed gawk tar gzip xz zip unzip nano less file tree procps htop openssl ca-certificates w3m"
+    val command = "apk add --no-cache python3 py3-pip ffmpeg git curl wget jq bash coreutils findutils grep sed gawk tar gzip xz zip unzip nano less file tree procps htop openssl ca-certificates w3m util-linux-misc"
     val result = runCommand(context, command)
     if (result.startsWith("Exit code: 0")) {
-      marker.writeText("alpine-$ALPINE_VERSION")
-      return "Alpine Linux $ALPINE_VERSION ready. Installed Python 3, pip, FFmpeg, Git and utilities."
+      marker.writeText(TOOLS_VERSION)
+      synchronized(commandLock) { closeShellLocked() }
+      return "Alpine Linux $ALPINE_VERSION ready. Installed Python 3, pip, FFmpeg, Git, taskset and utilities."
     }
     return "Alpine is installed, but built-in tools could not be installed. Connect to the internet and run: $command\n$result"
   }
