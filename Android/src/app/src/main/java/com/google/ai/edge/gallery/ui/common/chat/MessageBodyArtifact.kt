@@ -24,6 +24,7 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
@@ -54,6 +55,7 @@ import kotlinx.coroutines.withContext
 private const val MAX_TEXT_PREVIEW_BYTES = 1024 * 1024
 private const val MAX_IMAGE_SIDE = 1600
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MessageBodyArtifact(message: ChatMessageArtifact, modifier: Modifier = Modifier) {
   val context = LocalContext.current
