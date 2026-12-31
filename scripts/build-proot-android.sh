@@ -146,14 +146,10 @@ ccroot_path, make_talloc_path = map(Path, sys.argv[1:])
 ccroot = ccroot_path.read_text()
 # Waf 1.x assumes Python 2 text pipes. Under Python 3.11, Popen(stdin=PIPE)
 # is binary, so the str write raises TypeError before the compiler is checked.
-ccroot, bytes_count = re.subn(
-    r"(?m)^([ \\t]*)p\\.stdin\\.write\\('\\\\n'\\)$",
-    lambda m: m.group(1) + "p.stdin.write(b'\\\\n')",
-    ccroot,
-    count=1,
-)
-if bytes_count != 1:
+needle = "p.stdin.write('\\n')"
+if ccroot.count(needle) != 1:
     raise SystemExit("Could not find the Python-2 text write in Waf get_cc_version.")
+ccroot = ccroot.replace(needle, "p.stdin.write(b'\\n')")
 ccroot, count = re.subn(
     r"(?m)^([ \t]*)cmd = cc \+ \['-dM', '-E', '-'\]$",
     lambda m: m.group(0) + "\n" + m.group(1) + "print('BOXMETA_WAF_CC_PROBE_ARGV=%r' % (cmd,), flush=True)",
