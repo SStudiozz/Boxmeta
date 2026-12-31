@@ -186,18 +186,14 @@ if count != 1:
     raise SystemExit("Could not instrument the exact Waf compiler-probe command.")
 ccroot_path.write_text(ccroot)
 
-# Samba's CHECK_STANDARD_LIBPATH calls Utils.cmd_output(), which returns
-# bytes from subprocess.communicate() on Python 3.11. Splitting those bytes
-# with a text delimiter raises TypeError; its broad handler masks the cause.
+# Samba's CHECK_STANDARD_LIBPATH already uses get_string(), which decodes
+# subprocess bytes safely on Python 3. Do not replace this conversion.
 conftests = conftests_path.read_text()
-needle = "out = Utils.cmd_output(cmd).split('\\n')"
+needle = "out = get_string(Utils.cmd_output(cmd)).split('\\n')"
 if conftests.count(needle) != 1:
     raise SystemExit("Could not find the exact Samba standard-library-path probe.")
-conftests = conftests.replace(
-    needle,
-    "out = Utils.cmd_output(cmd)\n        if isinstance(out, bytes):\n            out = out.decode('utf-8', errors='replace')\n        out = out.split('\n')",
-)
 conftests_path.write_text(conftests)
+
 
 make_talloc = make_talloc_path.read_text()
 needle = "set-arch $ARCH\n"
@@ -250,33 +246,21 @@ if make_talloc.count(needle) != 1:
 make_talloc_path.write_text(make_talloc.replace(needle, diagnostic, 1))
 PY
 
-# The Samba helper currently replaces the real exception with a generic error.
-# Preserve its traceback so the next run identifies the failing Waf operation.
+# Preserve the original exception traceback. Match the raise statement itself
+# rather than assuming a particular indentation or except-clause formatting.
 python3 - "$TALLOC_DIR/buildtools/wafsamba/samba_conftests.py" <<'PY'
 from pathlib import Path
-import re
 import sys
 
 path = Path(sys.argv[1])
 source = path.read_text()
-pattern = re.compile(
-    r'(?m)^([ \t]*)except:\n([ \t]*)raise Errors\.WafError\(\'Unexpected error running "%s"\' % \(cmd\)\)'
+needle = """raise Errors.WafError('Unexpected error running "%s"' % (cmd))"""
+if source.count(needle) != 1:
+    raise SystemExit("Could not find the exact Samba generic error raise.")
+source = source.replace(
+    needle,
+    "import traceback; traceback.print_exc(); " + needle,
 )
-
-def expose_exception(match):
-    outer, inner = match.groups()
-    return "\n".join((
-        outer + "except:",
-        inner + "import sys, traceback",
-        inner + "_exc_type, _exc_value, _exc_tb = sys.exc_info()",
-        inner + "print('BOXMETA_STANDARD_LIBPATH_EXCEPTION=%s: %r' % (_exc_type.__name__, _exc_value), flush=True)",
-        inner + "traceback.print_exc()",
-        inner + "raise Errors.WafError('Unexpected error running %s: %r' % (cmd, _exc_value))",
-    ))
-
-source, count = pattern.subn(expose_exception, source, count=1)
-if count != 1:
-    raise SystemExit("Could not instrument CHECK_STANDARD_LIBPATH's generic exception handler.")
 path.write_text(source)
 PY
 
