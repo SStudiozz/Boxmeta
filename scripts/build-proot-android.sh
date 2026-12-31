@@ -72,7 +72,7 @@ import sys
 path = Path(sys.argv[1])
 source = path.read_text()
 source, count = re.subn(
-    r"(?m)^([ \\t]*)exec\\(c, dc\\)$",
+    r"(?m)^([ \t]*)exec\(c, dc\)$",
     lambda m: m.group(1) + "exec(compile(c.expandtabs(8), '<waf-task>', 'exec'), dc)",
     source,
     count=1,
