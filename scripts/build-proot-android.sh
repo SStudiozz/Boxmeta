@@ -44,6 +44,34 @@ mapfile -d '' LEGACY_PY_FILES < <(
 python3 -m lib2to3 -x import -w -n "$TALLOC_DIR/buildtools/bin/waf" "${LEGACY_PY_FILES[@]}"
 
 
+# The legacy Samba wrapper currently collapses the real subprocess exception
+# into "Unexpected error running ...". Locate that handler by its message in
+# the converted AST and print the active traceback before it is swallowed.
+python3 - "$TALLOC_DIR/buildtools/wafsamba/samba_utils.py" <<'PY'
+import ast
+from pathlib import Path
+import sys
+
+path = Path(sys.argv[1])
+source = path.read_text()
+tree = ast.parse(source, filename=str(path))
+matches = []
+for node in ast.walk(tree):
+    if isinstance(node, ast.Constant) and isinstance(node.value, str) and "Unexpected error running" in node.value:
+        matches.append(node.lineno)
+if len(matches) != 1:
+    raise SystemExit("Expected one Samba generic subprocess-error message; found %d." % len(matches))
+lines = source.splitlines(keepends=True)
+line_no = matches[0]
+# The message literal may span a line; inject at the start of its statement.
+while line_no > 1 and lines[line_no - 1].lstrip().startswith(("'", '"')):
+    line_no -= 1
+indent = lines[line_no - 1][:len(lines[line_no - 1]) - len(lines[line_no - 1].lstrip())]
+lines.insert(line_no - 1, indent + "import traceback; traceback.print_exc()  # BOXMETA: expose swallowed Waf exception\\n")
+path.write_text("".join(lines))
+PY
+
+
 # The bundled Waf 1.x compiler autodetector tries Sun Studio before Clang.
 # Its Sun detector runs the Sun-only "-flags" option against the Android NDK
 # compiler. Make that detector reject the compiler without launching it; Waf's
