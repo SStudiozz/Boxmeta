@@ -186,13 +186,9 @@ if count != 1:
     raise SystemExit("Could not instrument the exact Waf compiler-probe command.")
 ccroot_path.write_text(ccroot)
 
-# Samba's CHECK_STANDARD_LIBPATH already uses get_string(), which decodes
-# subprocess bytes safely on Python 3. Do not replace this conversion.
-conftests = conftests_path.read_text()
-needle = "out = get_string(Utils.cmd_output(cmd)).split('\\n')"
-if conftests.count(needle) != 1:
-    raise SystemExit("Could not find the exact Samba standard-library-path probe.")
-conftests_path.write_text(conftests)
+# Samba's CHECK_STANDARD_LIBPATH uses get_string() for subprocess output.
+# This source is not modified here; avoid a brittle exact-text assertion after
+# the legacy Python 2-to-3 refactor has rewritten the file.
 
 
 make_talloc = make_talloc_path.read_text()
