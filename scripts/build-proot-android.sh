@@ -189,13 +189,14 @@ def _contains_flags(value):
         return any(_contains_flags(item) for item in value)
     return False
 
-def _trace_popen(args, *pargs, **kwargs):
-    if _contains_flags(args):
-        print("BOXMETA_PYTHON_POPEN_FLAGS_ARGV=%r" % (args,), file=sys.stderr, flush=True)
-        traceback.print_stack(file=sys.stderr)
-    return _original_popen(args, *pargs, **kwargs)
+class _TracePopen(_original_popen):
+    def __init__(self, args, *pargs, **kwargs):
+        if _contains_flags(args):
+            print("BOXMETA_PYTHON_POPEN_FLAGS_ARGV=%r" % (args,), file=sys.stderr, flush=True)
+            traceback.print_stack(file=sys.stderr)
+        super().__init__(args, *pargs, **kwargs)
 
-subprocess.Popen = _trace_popen
+subprocess.Popen = _TracePopen
 PYTRACE
 export PYTHONPATH="$TRACE_PY_DIR${PYTHONPATH:+:$PYTHONPATH}"
 export WORK_DIR
