@@ -68,6 +68,13 @@ jobs:
       - name: Build MobileMoE ExecuTorch 1.6.0 ARM64 JNI runtime
         run: bash scripts/build-mobilemoe-android.sh
 
+      # PRoot's pinned talloc 2.1.14 Waf script imports Python's removed imp module.
+      # Keep ExecuTorch on 3.12 above, then select 3.11 only for this legacy build.
+      - name: Set up Python 3.11 for legacy PRoot Waf
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
       - name: Build pinned Android ARM64 PRoot runtime
         env:
           ANDROID_NDK_HOME: /usr/local/lib/android/sdk/ndk/28.2.13676358
