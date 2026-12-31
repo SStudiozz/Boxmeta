@@ -66,7 +66,7 @@ internal object LinuxSandboxManager {
   private const val MAX_BROWSER_RAM_EXTRA_MIB = 2048
   private const val MAX_BROWSER_SWAP_EXTRA_MIB = 4096
   private const val MAX_BROWSER_STORAGE_MIB = 4096
-  private const val TOOLS_VERSION = "alpine-$ALPINE_VERSION-box-tools-4"
+  private const val TOOLS_VERSION = "alpine-$ALPINE_VERSION-box-tools-5"
   private const val SHELL_EOF = "\u0000BOXMETA_SHELL_EOF"
   private data class ShellSession(
     val process: Process,
@@ -719,6 +719,10 @@ internal object LinuxSandboxManager {
         FileOutputStream(File(staging, "usr/local/bin/boxmeta-browser.py")).use { output -> input.copyTo(output) }
       }
       File(staging, "usr/local/bin/boxmeta-browser.py").setExecutable(true, false)
+      context.assets.open("boxmeta-check.py").use { input ->
+        FileOutputStream(File(staging, "usr/local/bin/boxmeta-check.py")).use { output -> input.copyTo(output) }
+      }
+      File(staging, "usr/local/bin/boxmeta-check.py").setExecutable(true, false)
 
       check(directoryBytesWithoutFollowingLinks(staging) <= MAX_ROOTFS_BYTES) {
         "The extracted Alpine root filesystem exceeds the 96 MiB bootstrap limit."
@@ -894,7 +898,19 @@ internal object LinuxSandboxManager {
     helper.writeText(BOXMETA_COMMANDS)
     helper.setExecutable(true, false)
     copyBrowserController(context)
+    copySyntaxChecker(context)
     browserDataDirectory(context).mkdirs()
+  }
+
+  private fun copySyntaxChecker(context: Context) {
+    val target = File(rootFs(context), "usr/local/bin/boxmeta-check.py")
+    check(target.parentFile?.exists() == true || target.parentFile?.mkdirs() == true) {
+      "Cannot prepare the Boxmeta syntax checker."
+    }
+    context.assets.open("boxmeta-check.py").use { input ->
+      FileOutputStream(target).use { output -> input.copyTo(output) }
+    }
+    target.setExecutable(true, false)
   }
 
   private fun installBuiltinTools(context: Context): String {
@@ -949,6 +965,10 @@ internal object LinuxSandboxManager {
         shift
         exec python3 /usr/local/bin/boxmeta-browser.py "$@"
         ;;
+      check
+        shift
+        exec python3 /usr/local/bin/boxmeta-check.py "$@"
+        ;;
       snapshot
         case "${'$'}{2:-list}" in
           create
@@ -987,6 +1007,7 @@ internal object LinuxSandboxManager {
       *)
         echo "Boxmeta Agent Linux helper"
         echo "  boxmeta status"
+        echo "  boxmeta check [PATH ...]  # Python, JSON, shell and JavaScript syntax"
         echo "  boxmeta snapshot create [NAME]"
         echo "  boxmeta snapshot list"
         echo "  boxmeta snapshot restore NAME"
@@ -1008,7 +1029,7 @@ internal object LinuxSandboxManager {
     for recovery archives.
 
     Quick start: python3 --version; ffmpeg -version; git --version; boxmeta status;
-    boxmeta snapshot create before-change.
+    boxmeta check projects/; boxmeta snapshot create before-change.
 
     Workspace admission budget: 5 GiB. RAM and swap use cgroup v2 hard limits
     when Android delegates the memory controller; otherwise RAM uses sampled
@@ -1061,6 +1082,7 @@ internal object LinuxSandboxManager {
     Chromium uses CDP over localhost only and its own configurable RAM, swap
     and storage budget. Browser screenshots, HTML and console exports live
     under /workspace/.boxmeta/browser/.
+    Syntax checks: run boxmeta check [PATH ...] before tests or attaching deliverables. It checks Python with the Python parser (and Ruff when installed), JSON with the standard parser, shell scripts with sh -n (and ShellCheck when installed), and JavaScript with node --check when Node.js is installed. Missing optional validators and unsupported languages are reported as skipped, never as passes.
     Downloads require network access and user command approval. Android SDK/NDK
     and APK build toolchains are intentionally excluded.
   """
