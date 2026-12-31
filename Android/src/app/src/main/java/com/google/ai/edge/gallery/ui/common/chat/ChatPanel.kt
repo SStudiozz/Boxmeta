@@ -432,6 +432,9 @@ fun ChatPanel(
                       // Webview.
                       is ChatMessageWebView -> MessageBodyWebview(message = message)
 
+                      // Agent workspace file attachment.
+                      is ChatMessageArtifact -> MessageBodyArtifact(message = message)
+
                       // Collapsable progress panel.
                       is ChatMessageCollapsableProgressPanel ->
                         MessageBodyCollapsableProgressPanel(message = message)

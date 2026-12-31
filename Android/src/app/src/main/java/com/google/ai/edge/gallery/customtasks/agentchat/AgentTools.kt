@@ -48,6 +48,88 @@ class AgentTools() : ToolSet {
   val actionChannel: ReceiveChannel<AgentAction> = _actionChannel
   var resultImageToShow: CallJsSkillResultImage? = null
   var resultWebviewToShow: CallJsSkillResultWebview? = null
+  private val artifactLock = Any()
+  private val pendingWorkspaceArtifacts = mutableListOf<AgentWorkspaceArtifact>()
+
+  @Tool(
+    description = "Attach a finished file from the private /workspace to the chat as a native file card. " +
+      "Call after creating or modifying a deliverable and verifying that it exists. " +
+      "Pass a path relative to /workspace, such as projects/output/report.md, or /workspace/... . " +
+      "The user receives an in-app preview card and can save the original file to Android storage. " +
+      "Call once for each final deliverable. Do not attach temporary files, secrets or files outside /workspace."
+  )
+  fun attachWorkspaceFile(
+    @ToolParam(description = "Path to the finished file, relative to /workspace or under /workspace/.")
+    path: String,
+    @ToolParam(description = "A short explanation of what the file contains.")
+    description: String,
+  ): Map<String, String> {
+    if (!::context.isInitialized || !LinuxSandboxManager.isInstalled(context)) {
+      return mapOf("status" to "error", "error" to "The Agent Linux workspace is not installed.")
+    }
+    return try {
+      val artifact = describeWorkspaceArtifact(context, path, description)
+      synchronized(artifactLock) {
+        pendingWorkspaceArtifacts.removeAll { it.relativePath == artifact.relativePath }
+        pendingWorkspaceArtifacts.add(artifact)
+      }
+      mapOf(
+        "status" to "attached",
+        "file_name" to artifact.fileName,
+        "workspace_path" to "/workspace/" + artifact.relativePath,
+        "size_bytes" to artifact.sizeBytes.toString(),
+        "message" to "Queued as a native chat attachment with preview and Save action."
+      )
+    } catch (error: Exception) {
+      Log.w(TAG, "Could not attach workspace file", error)
+      mapOf("status" to "error", "error" to (error.message ?: "Unable to attach this workspace file."))
+    }
+  }
+
+  internal fun takeWorkspaceArtifacts(): List<AgentWorkspaceArtifact> =
+    synchronized(artifactLock) {
+      pendingWorkspaceArtifacts.toList().also { pendingWorkspaceArtifacts.clear() }
+    }
+
+  private val artifactLock = Any()
+  private val pendingWorkspaceArtifacts = mutableListOf<AgentWorkspaceArtifact>()
+
+  @Tool(
+    description = "Attach a finished file from the private /workspace to the chat as a native file card. " +
+      "Call after creating or modifying a deliverable and verifying that it exists. " +
+      "Pass a path relative to /workspace, such as projects/output/report.md, or /workspace/... . " +
+      "The user receives an in-app preview card and can save the original file to Android storage. " +
+      "Call once for each final deliverable. Do not attach temporary files, secrets or files outside /workspace."
+  )
+  fun attachWorkspaceFile(
+    @ToolParam(description = "Path to the finished file, relative to /workspace or under /workspace/.")
+    path: String,
+    @ToolParam(description = "A short explanation of what the file contains.")
+    description: String,
+  ): Map<String, String> {
+    if (!::context.isInitialized || !LinuxSandboxManager.isInstalled(context)) {
+      return mapOf("status" to "error", "error" to "The Agent Linux workspace is not installed.")
+    }
+    return try {
+      val artifact = describeWorkspaceArtifact(context, path, description)
+      synchronized(artifactLock) { pendingWorkspaceArtifacts.add(artifact) }
+      mapOf(
+        "status" to "attached",
+        "file_name" to artifact.fileName,
+        "workspace_path" to "/workspace/" + artifact.relativePath,
+        "size_bytes" to artifact.sizeBytes.toString(),
+        "message" to "Queued as a native chat attachment with preview and Save action."
+      )
+    } catch (error: Exception) {
+      Log.w(TAG, "Could not attach workspace file", error)
+      mapOf("status" to "error", "error" to (error.message ?: "Unable to attach this workspace file."))
+    }
+  }
+
+  fun takeWorkspaceArtifacts(): List<AgentWorkspaceArtifact> =
+    synchronized(artifactLock) {
+      pendingWorkspaceArtifacts.toList().also { pendingWorkspaceArtifacts.clear() }
+    }
 
   /** Loads skill. */
   @Tool(description = "Loads a skill.")

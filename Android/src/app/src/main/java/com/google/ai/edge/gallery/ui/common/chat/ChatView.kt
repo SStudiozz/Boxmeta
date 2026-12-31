@@ -142,14 +142,20 @@ fun ChatView(
       val messages = llmViewModel.loadConversationHistory(convId)
       Log.d(TAG, "Loaded ${messages?.size ?: 0} messages")
       messages?.forEach { message ->
-        llmViewModel.addMessage(
-          selectedModel,
-          ChatMessageText(
-            content = message.content,
-            side = if (message.role == "user") ChatSide.USER else ChatSide.AGENT,
-            latencyMs = message.latencyMs.toFloat(),
-          ),
-        )
+        if (message.role == "artifact") {
+          ChatMessageArtifact.fromStorageJson(message.content)?.let { artifact ->
+            llmViewModel.addMessage(selectedModel, artifact)
+          }
+        } else {
+          llmViewModel.addMessage(
+            selectedModel,
+            ChatMessageText(
+              content = message.content,
+              side = if (message.role == "user") ChatSide.USER else ChatSide.AGENT,
+              latencyMs = message.latencyMs.toFloat(),
+            ),
+          )
+        }
       }
       llmViewModel.setCurrentConversationId(convId)
       // Load the system prompt for this conversation so the config dialog shows it.

@@ -26,6 +26,7 @@ import androidx.compose.ui.unit.Dp
 import com.google.ai.edge.gallery.common.Classification
 import com.google.ai.edge.gallery.data.Model
 import com.google.ai.edge.gallery.data.PromptTemplate
+import org.json.JSONObject
 
 private const val TAG = "AGChatMessage"
 
@@ -44,6 +45,7 @@ enum class ChatMessageType {
   BENCHMARK_LLM_RESULT,
   PROMPT_TEMPLATES,
   WEBVIEW,
+  ARTIFACT,
   COLLAPSABLE_PROGRESS_PANEL,
   THINKING,
 }
@@ -349,6 +351,58 @@ class ChatMessageWebView(
       side = side,
       hideSenderLabel = hideSenderLabel,
     )
+  }
+}
+
+/** A file created in the Agent workspace and explicitly attached to the conversation. */
+class ChatMessageArtifact(
+  val relativePath: String,
+  val fileName: String,
+  val extension: String,
+  val mimeType: String,
+  val sizeBytes: Long,
+  val description: String = "",
+) : ChatMessage(
+  type = ChatMessageType.ARTIFACT,
+  side = ChatSide.AGENT,
+  hideSenderLabel = true,
+) {
+  fun toStorageJson(): String = JSONObject()
+    .put("kind", "boxmeta_workspace_artifact_v1")
+    .put("relativePath", relativePath)
+    .put("fileName", fileName)
+    .put("extension", extension)
+    .put("mimeType", mimeType)
+    .put("sizeBytes", sizeBytes)
+    .put("description", description)
+    .toString()
+
+  override fun clone(): ChatMessageArtifact =
+    ChatMessageArtifact(
+      relativePath = relativePath,
+      fileName = fileName,
+      extension = extension,
+      mimeType = mimeType,
+      sizeBytes = sizeBytes,
+      description = description,
+    )
+
+  companion object {
+    fun fromStorageJson(content: String): ChatMessageArtifact? = runCatching {
+      val json = JSONObject(content)
+      require(json.optString("kind") == "boxmeta_workspace_artifact_v1")
+      val path = json.optString("relativePath")
+      val name = json.optString("fileName")
+      require(path.isNotBlank() && name.isNotBlank())
+      ChatMessageArtifact(
+        relativePath = path,
+        fileName = name,
+        extension = json.optString("extension"),
+        mimeType = json.optString("mimeType", "application/octet-stream"),
+        sizeBytes = json.optLong("sizeBytes").coerceAtLeast(0L),
+        description = json.optString("description"),
+      )
+    }.getOrNull()
   }
 }
 

@@ -84,6 +84,48 @@ internal object LinuxSandboxManager {
   private fun rootFs(context: Context) = File(base(context), "rootfs")
 
   private fun workspace(context: Context) = File(base(context), "workspace-selected")
+
+  /**
+   * Resolve a regular file inside the mirrored /workspace only. Absolute /workspace paths and
+   * relative paths are accepted; traversal and symlink components are rejected.
+   */
+  fun workspaceArtifactFile(context: Context, requestedPath: String): File =
+    synchronized(commandLock) {
+      val raw = requestedPath.trim().replace('\\', '/')
+      require(raw.isNotEmpty() && !raw.contains('\u0000')) {
+        "Provide a workspace-relative file path."
+      }
+      val relativeText = when {
+        raw.startsWith("/workspace/") -> raw.removePrefix("/workspace/")
+        else -> raw.removePrefix("./")
+      }
+      val relative = Paths.get(relativeText).normalize()
+      require(!relative.isAbsolute && relative.toString().isNotBlank() &&
+        !relative.startsWith("..")) {
+        "The attachment path must stay inside /workspace."
+      }
+      val root = workspace(context).canonicalFile.toPath()
+      check(Files.isDirectory(root)) { "The Linux workspace does not exist." }
+      val target = root.resolve(relative).normalize()
+      require(target.startsWith(root)) { "The attachment path escapes /workspace." }
+
+      var current = root
+      for (part in root.relativize(target)) {
+        current = current.resolve(part)
+        check(!Files.isSymbolicLink(current)) {
+          "Attachments cannot follow symbolic links."
+        }
+      }
+      val canonical = target.toFile().canonicalFile
+      require(canonical.toPath().startsWith(root)) {
+        "The attachment resolves outside /workspace."
+      }
+      check(Files.isRegularFile(canonical.toPath(), LinkOption.NOFOLLOW_LINKS)) {
+        "The requested attachment is not a regular file."
+      }
+      canonical
+    }
+
   private const val WORKSPACE_PREFS = "agent_linux_workspace"
   private const val WORKSPACE_TREE_KEY = "tree_uri"
 

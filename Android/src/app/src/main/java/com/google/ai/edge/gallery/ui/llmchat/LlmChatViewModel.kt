@@ -32,6 +32,8 @@ import com.google.ai.edge.gallery.runtime.LlamaCppModelHelper
 import com.google.ai.edge.gallery.ui.llmchat.CceSettings
 import com.box.gallery.GalleryApplication
 import com.google.ai.edge.gallery.security.SecurityUtils
+import com.google.ai.edge.gallery.customtasks.agentchat.AgentWorkspaceArtifact
+import com.google.ai.edge.gallery.ui.common.chat.ChatMessageArtifact
 import com.google.ai.edge.gallery.ui.common.chat.ChatMessageAudioClip
 import com.google.ai.edge.gallery.ui.common.chat.ChatMessageError
 import com.google.ai.edge.gallery.ui.common.chat.ChatMessageLoading
@@ -67,6 +69,35 @@ open class LlmChatViewModelBase() : ChatViewModel() {
   override lateinit var chatRepository: ChatRepository
   private var currentConversationId: String? = null
   private val conversationMutex = Mutex()
+  private val pendingArtifactLock = Any()
+  private val pendingWorkspaceArtifacts = mutableListOf<AgentWorkspaceArtifact>()
+
+  internal fun queueWorkspaceArtifact(artifact: AgentWorkspaceArtifact) {
+    synchronized(pendingArtifactLock) {
+      pendingWorkspaceArtifacts.removeAll { it.relativePath == artifact.relativePath }
+      pendingWorkspaceArtifacts.add(artifact)
+    }
+  }
+
+  private suspend fun persistQueuedWorkspaceArtifacts(repo: ChatRepository, conversationId: String) {
+    val artifacts = synchronized(pendingArtifactLock) {
+      pendingWorkspaceArtifacts.toList().also { pendingWorkspaceArtifacts.clear() }
+    }
+    artifacts.forEach { artifact ->
+      repo.saveMessage(
+        conversationId = conversationId,
+        role = "artifact",
+        content = ChatMessageArtifact(
+          relativePath = artifact.relativePath,
+          fileName = artifact.fileName,
+          extension = artifact.extension,
+          mimeType = artifact.mimeType,
+          sizeBytes = artifact.sizeBytes,
+          description = artifact.description,
+        ).toStorageJson(),
+      )
+    }
+  }
 
   private val _currentSystemPrompt = MutableStateFlow("")
   val currentSystemPrompt: StateFlow<String> = _currentSystemPrompt.asStateFlow()
@@ -181,6 +212,7 @@ open class LlmChatViewModelBase() : ChatViewModel() {
               latencyMs = latencyMs,
             )
             Log.d(TAG, "Successfully persisted assistant message to conversation: $convId")
+            persistQueuedWorkspaceArtifacts(repo, convId)
           } catch (fkException: android.database.sqlite.SQLiteConstraintException) {
             Log.w(TAG, "Foreign key constraint failed for assistant message, conversation might not be committed yet. Retrying...", fkException)
             // Retry after a short delay to ensure conversation is committed
@@ -192,6 +224,7 @@ open class LlmChatViewModelBase() : ChatViewModel() {
               latencyMs = latencyMs,
             )
             Log.d(TAG, "Successfully persisted assistant message to conversation on retry: $convId")
+            persistQueuedWorkspaceArtifacts(repo, convId)
           }
         }
       } catch (e: Exception) {

@@ -27,6 +27,7 @@ import com.google.ai.edge.gallery.ui.common.chat.ChatSide
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import java.util.concurrent.ConcurrentHashMap
 
 private const val TAG = "AGChatViewModel"
 
@@ -51,6 +52,8 @@ data class ChatUiState(
 
 /** ViewModel responsible for managing the chat UI state and handling chat-related operations. */
 abstract class ChatViewModel : ViewModel() {
+  private val streamingTextBuffers = ConcurrentHashMap<String, StreamingResponseBuffer>()
+
   protected val _uiState = MutableStateFlow(createUiState())
   val uiState = _uiState.asStateFlow()
   
@@ -162,7 +165,12 @@ abstract class ChatViewModel : ViewModel() {
     if (newMessages.isNotEmpty()) {
       val lastMessage = newMessages.last()
       if (lastMessage is ChatMessageText) {
-        val newContent = processLlmResponse(response = "${lastMessage.content}${partialContent}")
+        val streamBuffer = streamingTextBuffers.computeIfAbsent(model.name) {
+          StreamingResponseBuffer().apply { append(lastMessage.content) }
+        }
+        val isFinalChunk = latencyMs >= 0f
+        val newContent = streamBuffer.append(partialContent, final = isFinalChunk)
+        if (isFinalChunk) streamingTextBuffers.remove(model.name, streamBuffer)
         val newLastMessage =
           ChatMessageText(
             content = newContent,
@@ -344,6 +352,7 @@ abstract class ChatViewModel : ViewModel() {
   }
 
   fun setInProgress(inProgress: Boolean) {
+    if (!inProgress) streamingTextBuffers.clear()
     _uiState.update { _uiState.value.copy(inProgress = inProgress) }
   }
 

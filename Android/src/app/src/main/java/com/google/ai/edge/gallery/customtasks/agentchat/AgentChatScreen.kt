@@ -87,6 +87,7 @@ import com.google.ai.edge.gallery.firebaseAnalytics
 import com.google.ai.edge.gallery.ui.common.BaseGalleryWebViewClient
 import com.google.ai.edge.gallery.ui.common.GalleryWebView
 import com.google.ai.edge.gallery.ui.common.buildTrackableUrlAnnotatedString
+import com.google.ai.edge.gallery.ui.common.chat.ChatMessageArtifact
 import com.google.ai.edge.gallery.ui.common.chat.ChatMessageCollapsableProgressPanel
 import com.google.ai.edge.gallery.ui.common.chat.ChatMessageImage
 import com.google.ai.edge.gallery.ui.common.chat.ChatMessageInfo
@@ -223,6 +224,22 @@ fun AgentChatScreen(
         )
         // Clean up.
         agentTools.resultWebviewToShow = null
+      }
+
+      // Show every file explicitly attached by the Agent as a native chat artifact.
+      agentTools.takeWorkspaceArtifacts().forEach { artifact ->
+        viewModel.queueWorkspaceArtifact(artifact)
+        viewModel.addMessage(
+          model = model,
+          message = ChatMessageArtifact(
+            relativePath = artifact.relativePath,
+            fileName = artifact.fileName,
+            extension = artifact.extension,
+            mimeType = artifact.mimeType,
+            sizeBytes = artifact.sizeBytes,
+            description = artifact.description,
+          ),
+        )
       }
 
       updateProgressPanel(viewModel = viewModel, model = model, agentTools = agentTools)

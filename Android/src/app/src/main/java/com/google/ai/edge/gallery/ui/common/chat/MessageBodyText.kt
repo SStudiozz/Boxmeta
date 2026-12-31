@@ -48,7 +48,7 @@ fun MessageBodyText(message: ChatMessageText, inProgress: Boolean) {
       )
     } else if (message.side == ChatSide.AGENT) {
       val cdResponse = stringResource(R.string.cd_model_response_text)
-      if (message.isMarkdown) {
+      if (message.isMarkdown && !inProgress) {
         MarkdownText(
           text = message.content,
           modifier =
