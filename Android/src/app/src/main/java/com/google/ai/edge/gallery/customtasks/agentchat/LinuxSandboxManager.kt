@@ -70,8 +70,8 @@ internal object LinuxSandboxManager {
   private const val WORKSPACE_PREFS = "agent_linux_workspace"
   private const val WORKSPACE_TREE_KEY = "tree_uri"
 
-  private data class ProcessInfo(val parentPid: Int, val rssBytes: Long)
-  private data class ProcessTreeUsage(val pids: List<Int>, val rssBytes: Long)
+  private data class ProcessInfo(val parentPid: Int)
+  private data class ProcessTreeUsage(val pids: List<Int>, val memoryBytes: Long)
 
   fun availableCpuCores(context: Context): List<Int> {
     val status = runCatching { File("/proc/self/status").readText() }.getOrNull().orEmpty()
@@ -635,40 +635,47 @@ internal object LinuxSandboxManager {
 
 
   private fun processTreeUsage(rootPid: Int): ProcessTreeUsage? {
-    val snapshots = mutableMapOf<Int, ProcessInfo>()
+    // First build the parent/child map using inexpensive stat reads. Only open
+    // smaps_rollup/status for processes belonging to this Linux session.
+    val parents = mutableMapOf<Int, ProcessInfo>()
     File("/proc").listFiles()?.forEach { entry ->
       val pid = entry.name.toIntOrNull() ?: return@forEach
       val stat = runCatching { File(entry, "stat").readText() }.getOrNull() ?: return@forEach
-      val fields = stat.substringAfterLast(')', "").trim().split(Regex("\\s+"))
-      val parentPid = fields.getOrNull(1)?.toIntOrNull() ?: return@forEach
-      val rssKb = runCatching {
-        val proportionalKb = runCatching {
-          File(entry, "smaps_rollup").useLines { lines ->
-            lines.firstOrNull { it.startsWith("Pss:") }
-              ?.substringAfter(':')?.trim()?.substringBefore(' ')?.toLongOrNull()
-          }
-        }.getOrNull()
-        proportionalKb ?: File(entry, "status").useLines { lines ->
-          lines.firstOrNull { it.startsWith("VmRSS:") }
-            ?.substringAfter(':')?.trim()?.substringBefore(' ')?.toLongOrNull() ?: 0L
-        }
-      }.getOrDefault(0L)
-      snapshots[pid] = ProcessInfo(parentPid, rssKb * 1024L)
+      val parentPid = stat.substringAfterLast(')', "")
+        .trim().split(Regex("\\s+")).getOrNull(1)?.toIntOrNull() ?: return@forEach
+      parents[pid] = ProcessInfo(parentPid)
     }
-    if (!snapshots.containsKey(rootPid)) return null
-    val children = snapshots.entries.groupBy({ it.value.parentPid }, { it.key })
+    if (!parents.containsKey(rootPid)) return null
+
+    val children = parents.entries.groupBy({ it.value.parentPid }, { it.key })
     val queue = ArrayDeque<Int>()
-    val ordered = mutableListOf<Int>()
+    val pids = mutableListOf<Int>()
     queue.add(rootPid)
-    var rss = 0L
     while (queue.isNotEmpty()) {
       val pid = queue.removeFirst()
-      if (pid in ordered) continue
-      ordered.add(pid)
-      rss += snapshots[pid]?.rssBytes ?: 0L
+      if (pid in pids) continue
+      pids.add(pid)
       children[pid]?.forEach(queue::addLast)
     }
-    return ProcessTreeUsage(ordered, rss)
+
+    var memoryBytes = 0L
+    for (pid in pids) {
+      val processDir = File("/proc/$pid")
+      val pssKb = runCatching {
+        processDir.resolve("smaps_rollup").useLines { lines ->
+          lines.firstOrNull { it.startsWith("Pss:") }
+            ?.substringAfter(':')?.trim()?.substringBefore(' ')?.toLongOrNull()
+        }
+      }.getOrNull()
+      val memoryKb = pssKb ?: runCatching {
+        processDir.resolve("status").useLines { lines ->
+          lines.firstOrNull { it.startsWith("VmRSS:") }
+            ?.substringAfter(':')?.trim()?.substringBefore(' ')?.toLongOrNull()
+        }
+      }.getOrNull() ?: 0L
+      memoryBytes += memoryKb * 1024L
+    }
+    return ProcessTreeUsage(pids, memoryBytes)
   }
 
   private fun killProcessTree(process: Process, pids: List<Int>) {
@@ -744,7 +751,7 @@ internal object LinuxSandboxManager {
     val memoryGuard = Thread({
       while (process.isAlive && !session.memoryExceeded.get()) {
         val usage = runCatching { processTreeUsage(process.pid().toInt()) }.getOrNull()
-        if (usage != null && usage.rssBytes > memoryLimitBytes &&
+        if (usage != null && usage.memoryBytes > memoryLimitBytes &&
           session.memoryExceeded.compareAndSet(false, true)
         ) {
           killProcessTree(process, usage.pids)
