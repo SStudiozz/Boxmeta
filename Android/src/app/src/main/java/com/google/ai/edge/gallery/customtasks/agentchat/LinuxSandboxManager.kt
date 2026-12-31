@@ -43,7 +43,8 @@ internal object LinuxSandboxManager {
   private const val MAX_ROOTFS_BYTES = 96L * 1024L * 1024L
   private const val MAX_OUTPUT_CHARS = 32 * 1024
   private const val MAX_COMMAND_CHARS = 4096
-  private const val COMMAND_TIMEOUT_SECONDS = 120L
+  private const val COMMAND_TIMEOUT_SECONDS = 300L
+  private const val MAX_WORKSPACE_BYTES = 5L * 1024L * 1024L * 1024L
   private const val SHELL_EOF = "\u0000BOXMETA_SHELL_EOF"
   private data class ShellSession(
     val process: Process,
@@ -92,7 +93,8 @@ internal object LinuxSandboxManager {
       }
       check(local.mkdirs()) { "Cannot create the Linux workspace mirror." }
       syncWorkspaceFromTree(context)
-      "Workspace folder: ${tree.name ?: "Selected folder"}. Android folder permission saved."
+      ensureWorkspaceScaffold(context)
+      "Workspace folder: ${tree.name ?: "Selected folder"}. Persistent read/write permission saved; workspace guide and Agent memory are ready."
     }
 
   private fun syncWorkspaceFromTree(context: Context) {
@@ -207,7 +209,8 @@ internal object LinuxSandboxManager {
       "The bundled ARM64 PRoot runtime is missing. Reinstall the Boxmeta build."
     }
     if (isInstalled(context)) {
-      return@withContext "Alpine Linux $ALPINE_VERSION is already installed."
+      ensureWorkspaceScaffold(context)
+      return@withContext installBuiltinTools(context)
     }
 
     val home = base(context)
@@ -234,7 +237,7 @@ internal object LinuxSandboxManager {
       check(File(staging, "bin/sh").isFile) { "The Alpine archive does not contain /bin/sh." }
       check(File(staging, "sbin/apk").exists()) { "The Alpine archive does not contain apk." }
 
-      listOf("workspace", "root", "tmp", "dev").forEach { File(staging, it).mkdirs() }
+      listOf("workspace", "root", "tmp", "dev", "usr/local/bin").forEach { File(staging, it).mkdirs() }
       listOf("null", "zero", "random", "urandom").forEach {
         val node = File(staging, "dev/$it")
         if (!node.exists()) node.createNewFile()
@@ -247,6 +250,8 @@ internal object LinuxSandboxManager {
         resolv.writeText("nameserver 1.1.1.1\nnameserver 8.8.8.8\n")
       }
       File(staging, ".boxmeta-alpine-version").writeText(ALPINE_VERSION)
+      File(staging, "usr/local/bin/boxmeta").writeText(BOXMETA_COMMANDS)
+      File(staging, "usr/local/bin/boxmeta").setExecutable(true, false)
 
       check(directoryBytesWithoutFollowingLinks(staging) <= MAX_ROOTFS_BYTES) {
         "The extracted Alpine root filesystem exceeds the 96 MiB bootstrap limit."
@@ -257,7 +262,8 @@ internal object LinuxSandboxManager {
         }
       }
       check(staging.renameTo(destination)) { "Cannot activate the installed Linux workspace." }
-      "Alpine Linux $ALPINE_VERSION installed. The persistent working directory is /workspace."
+      ensureWorkspaceScaffold(context)
+      installBuiltinTools(context)
     } finally {
       archive.delete()
       if (staging.exists()) deleteTreeWithoutFollowingLinks(staging)
@@ -281,6 +287,9 @@ internal object LinuxSandboxManager {
         "Cannot create the Linux workspace directory."
       }
       syncWorkspaceFromTree(context)
+      ensureWorkspaceScaffold(context)
+      val usedBytes = directoryBytesWithoutFollowingLinks(localWorkspace)
+      check(usedBytes <= MAX_WORKSPACE_BYTES) { "Workspace exceeds the 5 GiB storage budget. Remove files or choose a larger storage location before running another command." }
       var session = shellSession
       if (session == null || !session.process.isAlive) {
         closeShellLocked()
@@ -366,6 +375,158 @@ internal object LinuxSandboxManager {
     }
   }
 
+
+  private fun installBuiltinTools(context: Context): String {
+    val marker = File(base(context), ".tools-installed")
+    if (marker.isFile && marker.readText().trim() == "alpine-$ALPINE_VERSION") {
+      return "Alpine Linux $ALPINE_VERSION and the built-in toolset are already installed."
+    }
+    ensureWorkspaceScaffold(context)
+    val command = "apk add --no-cache python3 py3-pip ffmpeg git curl wget jq bash coreutils findutils grep sed gawk tar gzip xz zip unzip nano less file tree procps htop openssl ca-certificates w3m"
+    val result = runCommand(context, command)
+    if (result.startsWith("Exit code: 0")) {
+      marker.writeText("alpine-$ALPINE_VERSION")
+      return "Alpine Linux $ALPINE_VERSION ready. Installed Python 3, pip, FFmpeg, Git and utilities."
+    }
+    return "Alpine is installed, but built-in tools could not be installed. Connect to the internet and run: $command\n$result"
+  }
+
+  private fun ensureWorkspaceScaffold(context: Context) {
+    val root = workspace(context)
+    check(root.exists() || root.mkdirs()) { "Cannot create /workspace." }
+    val files = mapOf(
+      "README.md" to WORKSPACE_README,
+      "AGENT_MEMORY.md" to AGENT_MEMORY_TEMPLATE,
+      "TOOLS.md" to WORKSPACE_TOOLS,
+      ".boxmeta/README.md" to WORKSPACE_META_README,
+    )
+    var created = false
+    for ((relative, content) in files) {
+      val target = File(root, relative)
+      if (!target.exists()) {
+        check(target.parentFile?.exists() == true || target.parentFile?.mkdirs() == true) {
+          "Cannot create workspace folder for $relative."
+        }
+        target.writeText(content.trimIndent() + "\n")
+        created = true
+      }
+    }
+    File(root, "projects").mkdirs()
+    File(root, "notes").mkdirs()
+    if (created) syncWorkspaceToTree(context)
+  }
+
+  private val BOXMETA_COMMANDS = """
+    #!/bin/sh
+    set -eu
+    ROOT=/workspace
+    SNAPSHOTS="$ROOT/.boxmeta/snapshots"
+    case "${1:-help}" in
+      snapshot)
+        case "${2:-list}" in
+          create)
+            mkdir -p "$SNAPSHOTS"
+            name="${3:-$(date -u +%Y%m%dT%H%M%SZ)}"
+            case "$name" in *[!A-Za-z0-9_.-]*|'') echo "Invalid snapshot name" >&2; exit 2;; esac
+            tar -czf "$SNAPSHOTS/$name.tar.gz" --exclude='./.boxmeta/snapshots' -C "$ROOT" .
+            echo "Snapshot created: $name"
+            ;;
+          list)
+            mkdir -p "$SNAPSHOTS"
+            ls -1 "$SNAPSHOTS"/*.tar.gz 2>/dev/null || echo "No snapshots yet."
+            ;;
+          restore)
+            name="${3:-}"
+            case "$name" in *[!A-Za-z0-9_.-]*|'') echo "Usage: boxmeta snapshot restore NAME" >&2; exit 2;; esac
+            archive="$SNAPSHOTS/$name.tar.gz"
+            test -f "$archive" || { echo "Snapshot not found: $name" >&2; exit 1; }
+            tar -tzf "$archive" | awk 'BEGIN{bad=0} /^\//{bad=1} {n=split($0,a,"/"); for(i=1;i<=n;i++) if(a[i]=="..") bad=1} END{exit bad}'
+            tar -xzf "$archive" -C "$ROOT"
+            echo "Snapshot restored over the current workspace: $name"
+            ;;
+          *) echo "Usage: boxmeta snapshot create [NAME] | list | restore NAME"; exit 2;;
+        esac
+        ;;
+      status)
+        echo "Workspace: $ROOT"
+        du -sh "$ROOT" 2>/dev/null || true
+        echo "Per-process limits: 150 MiB address space, 300 CPU seconds, 512 MiB max file size."
+        echo "Whole-guest RAM/swap quotas and CPU affinity are not enforceable by PRoot."
+        ;;
+      *)
+        echo "Boxmeta Agent Linux helper"
+        echo "  boxmeta status"
+        echo "  boxmeta snapshot create [NAME]"
+        echo "  boxmeta snapshot list"
+        echo "  boxmeta snapshot restore NAME"
+        ;;
+    esac
+  """.trimIndent()
+
+  private val WORKSPACE_README = """
+    # Boxmeta Agent Linux workspace
+
+    Persistent working directory for Agent Linux. Keep projects, source files,
+    downloads, scripts, notes and exports here. The Agent reads AGENT_MEMORY.md
+    and TOOLS.md before Linux tasks.
+
+    Layout: projects/ for project files, notes/ for notes, AGENT_MEMORY.md for
+    durable project state, TOOLS.md for tool references, and .boxmeta/snapshots/
+    for recovery archives.
+
+    Quick start: python3 --version; ffmpeg -version; git --version; boxmeta status;
+    boxmeta snapshot create before-change.
+
+    Workspace admission budget: 5 GiB. Child processes receive a 150 MiB virtual
+    address-space limit, 300 CPU-second limit and 512 MiB maximum file size where
+    supported. These are per-process limits, not whole-guest quotas.
+  """
+
+  private val AGENT_MEMORY_TEMPLATE = """
+    # Agent memory
+
+    Read before Linux work. Update with concise durable project decisions,
+    completed milestones and next steps when useful.
+
+    ## Active projects
+    - Project, path/repository, current state and next concrete task.
+
+    ## Decisions and constraints
+    - Durable technical decisions and compatibility requirements.
+
+    ## Environment notes
+    - Installed-tool details and reproducible commands.
+
+    ## Recovery notes
+    - Snapshot names and what they contain.
+
+    Never store passwords, API keys, authentication tokens or other secrets.
+    Prefer dated entries and record changes instead of silently erasing history.
+  """
+
+  private val WORKSPACE_TOOLS = """
+    # Installed tools
+
+    First-time setup installs Python 3, pip, FFmpeg, Git, curl, wget, jq, Bash,
+    coreutils, findutils, grep, sed, gawk, tar, gzip, xz, zip, unzip, nano, less,
+    file, tree, procps, htop, OpenSSL, CA certificates and w3m.
+
+    Examples: python3 script.py; python3 -m pip; ffmpeg -i input.mp4 output.mp3;
+    git status; curl -L URL -o file; wget URL; jq . data.json; tar/gzip/xz/zip;
+    nano/less/tree/ps/top/htop; w3m https://example.com; boxmeta snapshot create NAME.
+
+    Packages can be added with apk add PACKAGE. Downloads require network access
+    and remain subject to the Agent command-approval dialog. Android SDK/NDK and
+    APK build toolchains are intentionally excluded.
+  """
+
+  private val WORKSPACE_META_README = """
+    # Boxmeta metadata
+
+    Workspace recovery archives live in .boxmeta/snapshots/. They are included
+    in the selected workspace folder and count toward its storage budget.
+  """
+
   private fun startShell(context: Context): ShellSession {
     val guest = rootFs(context)
     val dollar = '$'
@@ -373,6 +534,11 @@ internal object LinuxSandboxManager {
       "saved_dir=" + dollar + "(cat /workspace/.boxmeta-cwd 2>/dev/null || printf /workspace)",
       "case \"" + dollar + "saved_dir\" in /*) ;; *) saved_dir=/workspace ;; esac",
       "cd \"" + dollar + "saved_dir\" 2>/dev/null || cd /workspace",
+      "ulimit -c 0 2>/dev/null || true",
+      "ulimit -n 256 2>/dev/null || true",
+      "ulimit -v 153600 2>/dev/null || true",
+      "ulimit -t 300 2>/dev/null || true",
+      "ulimit -f 1048576 2>/dev/null || true",
       "exec /bin/sh",
     ).joinToString("\n")
     val builder = ProcessBuilder(

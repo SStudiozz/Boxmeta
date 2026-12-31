@@ -40,10 +40,10 @@ internal fun LinuxTerminalDialog(
           .verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(10.dp),
       ) {
-        Text("Alpine Linux ARM64 · persistent shell · private app storage · PRoot")
+        Text("Alpine Linux ARM64 · persistent shell · Python · FFmpeg · Git · PRoot")
         Text(status)
         Text("Workspace folder: $workspaceName")
-        Text("Choose a dedicated folder. Boxmeta receives read/write access to its contents; files sync into Linux before each command and back after it finishes.")
+        Text("Choose a dedicated folder. Boxmeta receives persistent read/write access; files sync before and after commands. The workspace contains README.md, AGENT_MEMORY.md, TOOLS.md, projects/, notes/ and recovery snapshots.")
         Button(onClick = onChooseWorkspace, enabled = !busy) {
           Text("Choose workspace folder")
         }
@@ -71,6 +71,7 @@ internal fun LinuxTerminalDialog(
         ) {
           Text("Request command")
         }
+        Text("Built-in tools: Python 3 + pip, FFmpeg, Git, curl/wget, jq, Bash, archive tools, editors, process tools and w3m text browser. Run boxmeta status or boxmeta snapshot create NAME. Resource limits are per-process best effort; PRoot cannot enforce a whole-guest RAM/swap/CPU quota.")
         Text("Output")
         Text(output.ifBlank { "Your Linux command output will appear here." })
       }
