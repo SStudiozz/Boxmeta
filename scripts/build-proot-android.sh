@@ -119,6 +119,44 @@ if guard_count != 1:
 options_path.write_text(options)
 PY
 
+python3 - "$TALLOC_DIR/third_party/waf/wafadmin/Tools/ccroot.py" "$WORK_DIR/make-talloc-static.sh" <<'PY'
+from pathlib import Path
+import re
+import sys
+
+ccroot_path, make_talloc_path = map(Path, sys.argv[1:])
+ccroot = ccroot_path.read_text()
+ccroot, count = re.subn(
+    r"(?m)^([ \t]*)cmd = cc \+ \['-dM', '-E', '-'\]$",
+    lambda m: m.group(0) + "\n" + m.group(1) + "print('BOXMETA_WAF_CC_PROBE_ARGV=%r' % (cmd,), flush=True)",
+    ccroot,
+    count=1,
+)
+if count != 1:
+    raise SystemExit("Could not instrument the exact Waf compiler-probe command.")
+ccroot_path.write_text(ccroot)
+
+make_talloc = make_talloc_path.read_text()
+needle = "set-arch $ARCH\n"
+diagnostic = r'''set-arch $ARCH
+echo "BOXMETA_NDK_CC=$CC"
+echo "BOXMETA_NDK_TOOLCHAIN=$TOOLCHAIN"
+echo "BOXMETA_COMPILER_ENV_BEGIN"
+env | grep -E '^(CC|CFLAGS|CPPFLAGS|CCC_OVERRIDE_OPTIONS|CLANG_CONFIG_FILE|CLANG_CONFIG_FILE_SYSTEM_DIR|CLANG_CONFIG_FILE_USER_DIR)=' || true
+echo "BOXMETA_COMPILER_ENV_END"
+file "$CC" || true
+echo "BOXMETA_COMPILER_WRAPPER_BEGIN"
+sed -n '1,16p' "$CC" 2>/dev/null || true
+echo "BOXMETA_COMPILER_WRAPPER_END"
+echo "BOXMETA_DIRECT_CC_PROBE_BEGIN"
+"$CC" -dM -E - </dev/null >/dev/null
+echo "BOXMETA_DIRECT_CC_PROBE_PASSED"
+'''
+if make_talloc.count(needle) != 1:
+    raise SystemExit("Could not insert the direct compiler probe after set-arch.")
+make_talloc_path.write_text(make_talloc.replace(needle, diagnostic, 1))
+PY
+
 ./make-talloc-static.sh
 ./make-proot-for-apk.sh
 
