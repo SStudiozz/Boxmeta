@@ -205,7 +205,7 @@ internal object LinuxSandboxManager {
 
   fun browserRamExtraMiB(context: Context): Int =
     context.getSharedPreferences(RESOURCE_PREFS, Context.MODE_PRIVATE)
-      .getInt(BROWSER_RAM_MIB_KEY, DEFAULT_BROWSER_RAM_EXTRA_MIB).coerceIn(256, MAX_BROWSER_RAM_EXTRA_MIB)
+      .getInt(BROWSER_RAM_MIB_KEY, DEFAULT_BROWSER_RAM_EXTRA_MIB).coerceIn(32, MAX_BROWSER_RAM_EXTRA_MIB)
 
   fun browserSwapExtraMiB(context: Context): Int =
     context.getSharedPreferences(RESOURCE_PREFS, Context.MODE_PRIVATE)
@@ -514,7 +514,27 @@ internal object LinuxSandboxManager {
     check(tree.canRead()) { "Workspace folder permission was revoked. Choose the folder again." }
     val local = workspace(context)
     check(local.exists() || local.mkdirs()) { "Cannot create the Linux workspace mirror." }
+
+    // Preflight the selected tree before changing the local mirror.
+    var estimatedEntries = 0
+    var estimatedBytes = 0L
+    fun inspectDirectory(source: DocumentFile) {
+      for (child in source.listFiles()) {
+        estimatedEntries++
+        check(estimatedEntries <= 5000) { "Workspace folder contains more than 5,000 entries." }
+        if (child.isDirectory) inspectDirectory(child)
+        else if (child.isFile) {
+          estimatedBytes += child.length().coerceAtLeast(0L)
+          check(estimatedBytes <= MAX_WORKSPACE_BYTES) {
+            "The selected workspace exceeds Boxmeta's 5 GiB budget. Choose a smaller folder."
+          }
+        }
+      }
+    }
+    inspectDirectory(tree)
+
     var entries = 0
+    var copiedBytes = 0L
     fun copyDirectory(source: DocumentFile, destination: File) {
       val sourceChildren = source.listFiles()
       val sourceNames = sourceChildren.mapNotNull { it.name }.toSet()
@@ -536,15 +556,34 @@ internal object LinuxSandboxManager {
         }
         if (child.isDirectory) {
           if (target.exists() && !target.isDirectory) {
-            check(target.delete()) { "Cannot replace workspace file $name with a folder." }
+            check(deleteTreeWithoutFollowingLinks(target)) { "Cannot replace workspace file $name with a folder." }
           }
           check(target.exists() || target.mkdirs()) { "Cannot create workspace directory $name." }
           copyDirectory(child, target)
         } else if (child.isFile) {
-          if (target.exists() && target.isDirectory) deleteTreeWithoutFollowingLinks(target)
-          context.contentResolver.openInputStream(child.uri)?.use { input ->
-            FileOutputStream(target).use { output -> input.copyTo(output) }
-          } ?: error("Cannot read workspace file $name.")
+          val temporary = File(target.parentFile, target.name + ".boxmeta-import-" + UUID.randomUUID())
+          try {
+            context.contentResolver.openInputStream(child.uri)?.use { input ->
+              FileOutputStream(temporary).use { output ->
+                val buffer = ByteArray(32 * 1024)
+                while (true) {
+                  val count = input.read(buffer)
+                  if (count < 0) break
+                  copiedBytes += count.toLong()
+                  check(copiedBytes <= MAX_WORKSPACE_BYTES) {
+                    "The selected workspace exceeded the 5 GiB budget while importing."
+                  }
+                  output.write(buffer, 0, count)
+                }
+              }
+            } ?: error("Cannot read workspace file $name.")
+            if (target.exists()) {
+              check(deleteTreeWithoutFollowingLinks(target)) { "Cannot replace workspace item $name." }
+            }
+            check(temporary.renameTo(target)) { "Cannot activate imported workspace file $name." }
+          } finally {
+            temporary.delete()
+          }
         }
       }
     }
@@ -555,6 +594,9 @@ internal object LinuxSandboxManager {
     val tree = workspaceTreeUri(context)?.let { DocumentFile.fromTreeUri(context, it) } ?: return
     check(tree.canWrite()) { "Workspace folder permission was revoked. Choose the folder again." }
     val local = workspace(context)
+    check(directoryBytesWithoutFollowingLinks(local) <= MAX_WORKSPACE_BYTES) {
+      "Workspace exceeds the 5 GiB sync budget. Remove files before syncing the selected folder."
+    }
     var entries = 0
     fun copyDirectory(source: File, destination: DocumentFile) {
       // The tree was imported immediately before the command. Remove only entries
@@ -703,10 +745,18 @@ internal object LinuxSandboxManager {
         "Cannot create the Linux workspace directory."
       }
       refreshBoxmetaCommand(context)
-      syncWorkspaceFromTree(context)
-      ensureWorkspaceScaffold(context)
-      val usedBytes = directoryBytesWithoutFollowingLinks(localWorkspace)
-      check(usedBytes <= MAX_WORKSPACE_BYTES) { "Workspace exceeds the 5 GiB storage budget. Remove files or choose a larger storage location before running another command." }
+      val cleanupOnly = directoryBytesWithoutFollowingLinks(localWorkspace) > MAX_WORKSPACE_BYTES
+      if (cleanupOnly) {
+        check(isAllowedWorkspaceCleanupCommand(trimmed)) {
+          "Workspace is over the 5 GiB limit. Only a simple rm cleanup command is allowed until files are removed."
+        }
+      } else {
+        syncWorkspaceFromTree(context)
+        ensureWorkspaceScaffold(context)
+        check(directoryBytesWithoutFollowingLinks(localWorkspace) <= MAX_WORKSPACE_BYTES) {
+          "Workspace exceeds the 5 GiB storage budget after syncing. Remove files before running another command."
+        }
+      }
       var session = shellSession
       if (session?.memoryExceeded?.get() == true) {
         closeShellLocked()
@@ -731,7 +781,7 @@ internal object LinuxSandboxManager {
       try {
         // A single persistent /bin/sh keeps cwd, exports, shell variables and functions
         // across approved commands, like a small command-line session.
-        active.writer.write(trimmed)
+        active.writer.write(if (cleanupOnly) "cd /workspace && " + trimmed else trimmed)
         active.writer.newLine()
         active.writer.write("status=\u0024?")
         active.writer.newLine()
@@ -801,11 +851,14 @@ internal object LinuxSandboxManager {
             outputWasTruncated = appendBounded(output, pending.substring(0, markerAt)) || outputWasTruncated
             val exitCode = pending.substring(statusStart, statusEnd).trim().toIntOrNull()
             applySessionLimits(context, active, browserProcessPid(context) != null)
-            syncWorkspaceToTree(context)
             val afterBytes = directoryBytesWithoutFollowingLinks(localWorkspace)
+            val workspaceOverBudget = afterBytes > MAX_WORKSPACE_BYTES
+            if (!workspaceOverBudget) syncWorkspaceToTree(context)
             return buildString {
               append("Exit code: ").append(exitCode ?: -1).append('\n')
-              if (afterBytes > MAX_WORKSPACE_BYTES) append("WARNING: workspace is over the 5 GiB budget; remove files before continuing.\n")
+              if (workspaceOverBudget) {
+                append("WORKSPACE LIMIT: output remains in Boxmeta's private mirror and was not synced to the selected folder. Use rm cleanup commands before running other work.\n")
+              }
               append(output)
               if (outputWasTruncated) append("\n[Output truncated at 32 KiB.]")
             }
@@ -1010,9 +1063,13 @@ internal object LinuxSandboxManager {
   """
 
 
-  private fun processTreeUsage(rootPid: Int): ProcessTreeUsage? {
-    // First build the parent/child map using inexpensive stat reads. Only open
-    // smaps_rollup/status for processes belonging to this Linux session.
+  private fun processTreeUsage(rootPid: Int): ProcessTreeUsage? =
+    processTreeUsage(listOf(rootPid))
+
+  /** Union roots so a separately tracked browser child is never counted twice. */
+  private fun processTreeUsage(rootPids: List<Int>): ProcessTreeUsage? {
+    val roots = rootPids.distinct().filter { it > 1 }
+    if (roots.isEmpty()) return null
     val parents = mutableMapOf<Int, ProcessInfo>()
     File("/proc").listFiles()?.forEach { entry ->
       val pid = entry.name.toIntOrNull() ?: return@forEach
@@ -1021,15 +1078,17 @@ internal object LinuxSandboxManager {
         .trim().split(Regex("\\s+")).getOrNull(1)?.toIntOrNull() ?: return@forEach
       parents[pid] = ProcessInfo(parentPid)
     }
-    if (!parents.containsKey(rootPid)) return null
+    val liveRoots = roots.filter { parents.containsKey(it) }
+    if (liveRoots.isEmpty()) return null
 
     val children = parents.entries.groupBy({ it.value.parentPid }, { it.key })
     val queue = ArrayDeque<Int>()
-    val pids = mutableListOf<Int>()
-    queue.add(rootPid)
+    val visited = HashSet<Int>()
+    val pids = ArrayList<Int>()
+    liveRoots.forEach(queue::addLast)
     while (queue.isNotEmpty()) {
       val pid = queue.removeFirst()
-      if (pid in pids) continue
+      if (!visited.add(pid)) continue
       pids.add(pid)
       children[pid]?.forEach(queue::addLast)
     }
@@ -1197,17 +1256,24 @@ internal object LinuxSandboxManager {
     )
     val memoryGuard = Thread({
       var lastBrowserStorageCheckNanos = 0L
+      var lastPssSampleNanos = 0L
+      var lastProcessUsage: ProcessTreeUsage? = null
       while (process.isAlive && !session.memoryExceeded.get()) {
         val browserPid = browserProcessPid(context)
-        val browserUsage = browserPid?.let { runCatching { processTreeUsage(it) }.getOrNull() }
-        val shellUsage = if (activeCgroup == null) {
-          runCatching { processTreeUsage(process.pid().toInt()) }.getOrNull()
-        } else null
-        val processUsage = if (activeCgroup == null) {
-          (shellUsage?.memoryBytes ?: 0L) + (browserUsage?.memoryBytes ?: 0L)
-        } else null
-        val cgroupUsage = activeCgroup?.let { readControl(File(it, "memory.current"))?.toLongOrNull() }
-        val measuredBytes = cgroupUsage ?: processUsage
+        val nowNanos = System.nanoTime()
+        if (activeCgroup == null &&
+          nowNanos - lastPssSampleNanos >= TimeUnit.SECONDS.toNanos(1)
+        ) {
+          lastPssSampleNanos = nowNanos
+          lastProcessUsage = runCatching {
+            processTreeUsage(listOfNotNull(process.pid().toInt(), browserPid))
+          }.getOrNull()
+        }
+        val measuredBytes = if (activeCgroup != null) {
+          readControl(File(activeCgroup, "memory.current"))?.toLongOrNull()
+        } else {
+          lastProcessUsage?.memoryBytes
+        }
         val effectiveMemoryLimit = (memoryLimitMiB(context) +
           if (session.browserBudgetActive.get()) browserRamExtraMiB(context) else 0).toLong() * 1024L * 1024L
         if (measuredBytes != null && measuredBytes > effectiveMemoryLimit &&
@@ -1215,13 +1281,14 @@ internal object LinuxSandboxManager {
         ) {
           if (activeCgroup != null) writeControl(File(activeCgroup, "cgroup.kill"), "1")
           else {
-            val combinedPids = (shellUsage?.pids.orEmpty() + browserUsage?.pids.orEmpty()).distinct()
-            for (pid in combinedPids.asReversed()) runCatching { android.os.Process.killProcess(pid) }
+            runCatching {
+              processTreeUsage(listOfNotNull(process.pid().toInt(), browserPid))
+            }.getOrNull()?.pids.orEmpty().asReversed()
+              .forEach { pid -> runCatching { android.os.Process.killProcess(pid) } }
             runCatching { process.destroyForcibly() }
           }
           break
         }
-        val nowNanos = System.nanoTime()
         if (browserPid != null &&
           nowNanos - lastBrowserStorageCheckNanos >= TimeUnit.SECONDS.toNanos(5)
         ) {
@@ -1279,10 +1346,9 @@ internal object LinuxSandboxManager {
       return
     }
     shellSession = null
-    val browserPids = serviceContext?.let { context ->
-      browserProcessPid(context)?.let { pid -> processTreeUsage(pid)?.pids.orEmpty() }.orEmpty()
-    }.orEmpty()
-    val pids = (processTreeUsage(session.process.pid().toInt())?.pids.orEmpty() + browserPids).distinct()
+    val browserPid = serviceContext?.let(::browserProcessPid)
+    val pids = processTreeUsage(listOfNotNull(session.process.pid().toInt(), browserPid))
+      ?.pids.orEmpty()
     runCatching { session.writer.close() }
     if (session.cgroupDirectory != null) {
       writeControl(File(session.cgroupDirectory, "cgroup.kill"), "1")

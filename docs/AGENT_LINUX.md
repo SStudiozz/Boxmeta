@@ -59,9 +59,12 @@ A partial wake lock is held during an active session for up to four hours.
   large virtual address ranges. Per-sandbox swap is unavailable in the fallback.
   Diagnostics are written to /workspace/.boxmeta/resource-limits.
 - CPU time: guest processes inherit a 300-second RLIMIT_CPU limit.
-- Workspace: commands are refused when the current workspace is already above
-  5 GiB. A post-command warning is emitted if a command crosses the budget;
-  one command can temporarily exceed it.
+- Workspace imports are preflighted and streamed under a 5 GiB / 5,000-entry
+  budget. Above the limit, the terminal accepts only simple `rm` cleanup commands
+  rooted at `/workspace`. If a command crosses the limit, its output remains
+  in the app-private mirror and is not exported to the selected folder. This is
+  an application-level admission/export guard, not an OS filesystem quota: one
+  running command can temporarily exceed 5 GiB before the post-command check.
 - File descriptors and single-file size have per-process limits; core dumps are
   disabled.
 

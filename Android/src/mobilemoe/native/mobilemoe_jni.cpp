@@ -129,6 +129,23 @@ jstring toJava(JNIEnv* env, const std::string& value) {
         static_cast<jsize>(utf16.size()));
 }
 
+// Return the longest prefix that does not end halfway through a UTF-8 code point.
+size_t completeUtf8PrefixLength(const std::string& value) {
+    if (value.empty()) return 0;
+    size_t leadIndex = value.size() - 1;
+    while (leadIndex > 0 &&
+           (static_cast<uint8_t>(value[leadIndex]) & 0xc0) == 0x80) {
+        --leadIndex;
+    }
+    const uint8_t lead = static_cast<uint8_t>(value[leadIndex]);
+    size_t expected = 1;
+    if ((lead & 0xe0) == 0xc0) expected = 2;
+    else if ((lead & 0xf0) == 0xe0) expected = 3;
+    else if ((lead & 0xf8) == 0xf0) expected = 4;
+    const size_t available = value.size() - leadIndex;
+    return expected > available ? leadIndex : value.size();
+}
+
 void throwJava(JNIEnv* env, const std::string& message) {
     jclass exceptionClass = env->FindClass("java/lang/IllegalStateException");
     if (exceptionClass != nullptr) {
@@ -222,15 +239,20 @@ Java_com_google_ai_edge_gallery_runtime_MobileMoEBridge_nativeGenerate(
         std::string pendingPiece;
         size_t pendingPieceCount = 0;
         auto lastCallbackFlush = std::chrono::steady_clock::now();
-        auto flushPending = [&]() {
+        auto flushPending = [&](bool finalFlush) {
             if (pendingPiece.empty() || env->ExceptionCheck()) return;
-            jstring javaPiece = toJava(env, pendingPiece);
+            const size_t safeLength = finalFlush
+                ? pendingPiece.size()
+                : completeUtf8PrefixLength(pendingPiece);
+            if (safeLength == 0) return;
+            const std::string ready = pendingPiece.substr(0, safeLength);
+            jstring javaPiece = toJava(env, ready);
             if (javaPiece != nullptr) {
                 env->CallVoidMethod(callback, onToken, javaPiece);
                 env->DeleteLocalRef(javaPiece);
             }
-            pendingPiece.clear();
-            pendingPieceCount = 0;
+            pendingPiece.erase(0, safeLength);
+            pendingPieceCount = pendingPiece.empty() ? 0 : 1;
             lastCallbackFlush = std::chrono::steady_clock::now();
         };
 
@@ -265,7 +287,7 @@ Java_com_google_ai_edge_gallery_runtime_MobileMoEBridge_nativeGenerate(
                 const auto now = std::chrono::steady_clock::now();
                 if (pendingPieceCount >= 4 ||
                     now - lastCallbackFlush >= std::chrono::milliseconds(33)) {
-                    flushPending();
+                    flushPending(false);
                 }
             },
             [&generatedTokenCount](const Stats& stats) {
@@ -275,7 +297,7 @@ Java_com_google_ai_edge_gallery_runtime_MobileMoEBridge_nativeGenerate(
                                     "PTE inference metrics: %s", summary.c_str());
             });
 
-        flushPending();
+        flushPending(true);
         if (env->ExceptionCheck()) return -1;
         if (handle->stopRequested.exchange(false)) {
             // A stopped turn may have only partially advanced the KV cache.
