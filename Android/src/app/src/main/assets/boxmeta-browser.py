@@ -185,6 +185,15 @@ def pid_value():
     except (OSError, ValueError):
         return None
 
+def cpu_affinity(pid):
+    try:
+        for line in Path(f"/proc/{pid}/status").read_text(encoding="utf-8", errors="replace").splitlines():
+            if line.startswith("Cpus_allowed_list:"):
+                return line.split(":", 1)[1].strip()
+    except OSError:
+        pass
+    return None
+
 def http_json(path, method="GET", timeout=3):
     request = urllib.request.Request(REMOTE + path, method=method)
     with urllib.request.urlopen(request, timeout=timeout) as response:
@@ -627,6 +636,27 @@ def evaluate(expression):
     finally:
         devtools.close()
 
+def gpu_info():
+    ensure_browser()
+    devtools = DevTools()
+    try:
+        result = devtools.evaluate("""(() => {
+          const canvas = document.createElement('canvas');
+          const gl = canvas.getContext('webgl2') || canvas.getContext('webgl');
+          if (!gl) return {webgl: false, reason: 'WebGL context unavailable'};
+          const ext = gl.getExtension('WEBGL_debug_renderer_info');
+          return {
+            webgl: true,
+            version: gl.getParameter(gl.VERSION),
+            shadingLanguage: gl.getParameter(gl.SHADING_LANGUAGE_VERSION),
+            vendor: ext ? gl.getParameter(ext.UNMASKED_VENDOR_WEBGL) : gl.getParameter(gl.VENDOR),
+            renderer: ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER)
+          };
+        })()""")
+        print(json.dumps(result, indent=2))
+    finally:
+        devtools.close()
+
 def status():
     pid = pid_value()
     version = None
@@ -645,7 +675,9 @@ def status():
         "browserStorageMiB": round(browser_storage_bytes() / (1024 * 1024), 2),
         "browserStorageLimitMiB": storage_limit_bytes() // (1024 * 1024),
         "extraRamMiB": int(limits.get("browser_ram_extra_mib", "50")),
-        "extraSwapMiB": int(limits.get("browser_swap_extra_mib", "30"))
+        "extraSwapMiB": int(limits.get("browser_swap_extra_mib", "30")),
+        "selectedCpuCore": int(limits.get("cpu_core", "0")),
+        "cpuAffinity": cpu_affinity(pid) if pid else None
     }, indent=2))
 
 def main():
@@ -672,6 +704,7 @@ def main():
     p_html.add_argument("file", nargs="?")
     p_eval = sub.add_parser("evaluate")
     p_eval.add_argument("javascript")
+    sub.add_parser("gpu")
     p_flags = sub.add_parser("flags")
     flags_sub = p_flags.add_subparsers(dest="flags_action", required=True)
     flags_sub.add_parser("list")
@@ -684,6 +717,8 @@ def main():
 
     if args.action == "flags":
         manage_flags(args.flags_action, getattr(args, "value", None))
+    elif args.action == "gpu":
+        gpu_info()
     elif args.action == "status":
         status()
     elif args.action == "stop":

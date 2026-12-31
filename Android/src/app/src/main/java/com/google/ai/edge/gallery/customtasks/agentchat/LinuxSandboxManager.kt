@@ -299,6 +299,14 @@ internal object LinuxSandboxManager {
             ".boxmeta/browser/flags.txt and take effect after restarting Chromium.\n"
         )
       }
+      if (!current.contains("boxmeta browser gpu")) {
+        append(
+          "\nVerify the active software WebGL renderer and CPU affinity with " +
+            "boxmeta browser gpu and boxmeta browser status. SwiftShader is CPU-only; " +
+            "it runs on the selected Linux core and is not GPU acceleration. It lowers " +
+            "Chromium's security guarantees, so use this development browser only with trusted pages.\n"
+        )
+      }
     }
     if (additions.isNotEmpty()) {
       tools.appendText(additions)

@@ -95,6 +95,7 @@ Commands:
 - `boxmeta browser performance`
 - `boxmeta browser html page.html`
 - `boxmeta browser evaluate 'document.title'`
+- `boxmeta browser gpu` — report the active WebGL vendor and renderer.
 - `boxmeta browser flags list`
 - `boxmeta browser flags add --value=--disable-background-timer-throttling`
 - `boxmeta browser flags remove --value=--disable-background-timer-throttling`
@@ -102,8 +103,14 @@ Commands:
 
 Chromium starts with SwiftShader software rendering enabled
 (`--use-gl=angle --use-angle=swiftshader --enable-unsafe-swiftshader`) and
-WebGL enabled. It inherits the Linux sandbox's selected CPU affinity, so the
-browser and its child processes stay pinned to the same selected logical core.
+WebGL enabled. SwiftShader runs entirely on the CPU; it does not use the phone's
+GPU. The Linux launcher applies taskset before PRoot starts, so Chromium and its
+child processes inherit the selected single logical CPU core. `browser status`
+reports the selected core and the browser process's allowed CPU list;
+`browser gpu` checks the actual WebGL renderer. This is CPU rendering, not
+hardware acceleration, and complex WebGL pages can be slow. Chromium documents
+the unsafe SwiftShader opt-in as having lower security guarantees and not being
+intended for untrusted content; use this development browser with trusted pages.
 Custom flags persist in `/workspace/.boxmeta/browser/flags.txt`; list, add,
 remove and reset them with the commands above. Changes apply on the next browser
 start/restart. Boxmeta reserves the DevTools endpoint, private profile path,

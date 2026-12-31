@@ -271,8 +271,10 @@ class AgentTools() : ToolSet {
       "HTML retrieval and inspection, w3m text browsing, snapshots and project work. " +
       "When Chromium Headless Shell is installed, use 'boxmeta browser open URL' or " +
       "'boxmeta browser goto URL' for JavaScript-capable pages, then use browser " +
-      "console, errors, performance, screenshot, html and evaluate commands through " +
-      "the Chrome DevTools Protocol. Chromium uses SwiftShader software WebGL and " +
+      "console, errors, performance, screenshot, html, evaluate and gpu commands through " +
+      "the Chrome DevTools Protocol. Use 'boxmeta browser gpu' to verify the actual WebGL renderer " +
+      "and 'boxmeta browser status' to inspect its selected CPU core and allowed CPU list. " +
+      "Chromium uses SwiftShader software WebGL and " +
       "inherits the selected single-core CPU affinity. Manage persistent launch flags " +
       "with 'boxmeta browser flags list', 'flags add --value=--flag', " +
       "'flags remove --value=--flag' and 'flags reset'; custom flags are stored in " +
