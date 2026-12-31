@@ -301,11 +301,13 @@ LLMInference::startCompletion(const char *query, int maxNewTokens) {
     // tokenization, or actual transformer work without logging prompt contents.
     int64_t promptFormatUs = 0;
     int64_t promptTokenizeUs = 0;
+    size_t promptChars = 0;
     std::string queryString(query);
     if (queryString.find("<turn|") != std::string::npos || queryString.find("<start_of_turn>") != std::string::npos) {
          const auto tokenizeStart = ggml_time_us();
          _promptTokens = common_tokenize(llama_model_get_vocab(_model), queryString, true, true);
          promptTokenizeUs = ggml_time_us() - tokenizeStart;
+         promptChars = queryString.size();
     } else {
         const auto formatStart = ggml_time_us();
         addChatMessage(query, "user");
@@ -343,6 +345,7 @@ LLMInference::startCompletion(const char *query, int maxNewTokens) {
             prompt.assign(_formattedMessages.data(), static_cast<size_t>(new_len));
         }
         promptFormatUs = ggml_time_us() - formatStart;
+        promptChars = prompt.size();
 
         const auto tokenizeStart = ggml_time_us();
         _promptTokens = common_tokenize(llama_model_get_vocab(_model), prompt, true, true);
@@ -354,7 +357,7 @@ LLMInference::startCompletion(const char *query, int maxNewTokens) {
     }
     LOGi("prompt pipeline: format=%.3f ms tokenize=%.3f ms chars=%zu tokens=%zu",
          promptFormatUs / 1000.0, promptTokenizeUs / 1000.0,
-         queryString.size(), _promptTokens.size());
+         promptChars, _promptTokens.size());
 
     // Restore a compatible KV snapshot and reuse its longest exact prompt prefix.
     const bool restored = loadPersistentCache();
