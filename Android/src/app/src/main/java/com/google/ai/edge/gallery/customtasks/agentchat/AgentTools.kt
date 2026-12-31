@@ -269,9 +269,16 @@ class AgentTools() : ToolSet {
       "A persistent shell preserves the working directory and shell state across calls. " +
       "Use it for Python 3/pip, FFmpeg, Git, curl/wget, jq, Bash, file operations, " +
       "HTML retrieval and inspection, w3m text browsing, snapshots and project work. " +
-      "Read /workspace/README.md, AGENT_MEMORY.md and TOOLS.md before project work; " +
-      "update AGENT_MEMORY.md with durable progress. Commands operate inside /workspace " +
-      "and do not receive Android storage mounts. Each exact command is shown for user approval."
+      "When Chromium Headless Shell is installed, use 'boxmeta browser open URL' or " +
+      "'boxmeta browser goto URL' for JavaScript-capable pages, then use browser " +
+      "console, errors, performance, screenshot, html and evaluate commands through " +
+      "the Chrome DevTools Protocol. Browser screenshots and exports are stored under " +
+      "/workspace/.boxmeta/browser; the browser uses its own configurable RAM, swap " +
+      "and storage allowances. Read /workspace/README.md, AGENT_MEMORY.md and TOOLS.md " +
+      "before project work; update AGENT_MEMORY.md with durable progress. Commands " +
+      "operate inside /workspace and do not receive Android storage mounts. Each exact " +
+      "command is shown for user approval. Do not claim the browser is installed until " +
+      "'boxmeta browser status' confirms it."
   )
   fun linuxShell(
     @ToolParam(description = "The exact shell command to run, up to 4096 characters.") command: String,

@@ -50,12 +50,22 @@ internal object LinuxSandboxManager {
   private const val CPU_CORE_KEY = "cpu_core"
   private const val MEMORY_MIB_KEY = "memory_mib"
   private const val SWAP_MIB_KEY = "swap_mib"
+  private const val BROWSER_RAM_MIB_KEY = "browser_ram_extra_mib"
+  private const val BROWSER_SWAP_MIB_KEY = "browser_swap_extra_mib"
+  private const val BROWSER_STORAGE_MIB_KEY = "browser_storage_limit_mib"
+  private const val BROWSER_INSTALL_BYTES_KEY = "browser_install_bytes"
   private const val DEFAULT_MEMORY_MIB = 150
   private const val MIN_MEMORY_MIB = 32
   private const val MAX_MEMORY_MIB = 2048
   private const val DEFAULT_SWAP_MIB = 1200
   private const val MIN_SWAP_MIB = 0
   private const val MAX_SWAP_MIB = 4096
+  private const val DEFAULT_BROWSER_RAM_EXTRA_MIB = 50
+  private const val DEFAULT_BROWSER_SWAP_EXTRA_MIB = 30
+  private const val DEFAULT_BROWSER_STORAGE_MIB = 1024
+  private const val MAX_BROWSER_RAM_EXTRA_MIB = 2048
+  private const val MAX_BROWSER_SWAP_EXTRA_MIB = 4096
+  private const val MAX_BROWSER_STORAGE_MIB = 4096
   private const val TOOLS_VERSION = "alpine-$ALPINE_VERSION-box-tools-3"
   private const val SHELL_EOF = "\u0000BOXMETA_SHELL_EOF"
   private data class ShellSession(
@@ -63,6 +73,7 @@ internal object LinuxSandboxManager {
     val writer: BufferedWriter,
     val output: ArrayBlockingQueue<String>,
     val cgroupDirectory: File? = null,
+    val browserBudgetActive: AtomicBoolean = AtomicBoolean(false),
     val memoryExceeded: AtomicBoolean = AtomicBoolean(false),
   )
   private val commandLock = Any()
@@ -150,6 +161,147 @@ internal object LinuxSandboxManager {
     synchronized(commandLock) { closeShellLocked() }
   }
 
+  fun browserRamExtraMiB(context: Context): Int =
+    context.getSharedPreferences(RESOURCE_PREFS, Context.MODE_PRIVATE)
+      .getInt(BROWSER_RAM_MIB_KEY, DEFAULT_BROWSER_RAM_EXTRA_MIB).coerceIn(256, MAX_BROWSER_RAM_EXTRA_MIB)
+
+  fun browserSwapExtraMiB(context: Context): Int =
+    context.getSharedPreferences(RESOURCE_PREFS, Context.MODE_PRIVATE)
+      .getInt(BROWSER_SWAP_MIB_KEY, DEFAULT_BROWSER_SWAP_EXTRA_MIB).coerceIn(0, MAX_BROWSER_SWAP_EXTRA_MIB)
+
+  fun browserStorageLimitMiB(context: Context): Int =
+    context.getSharedPreferences(RESOURCE_PREFS, Context.MODE_PRIVATE)
+      .getInt(BROWSER_STORAGE_MIB_KEY, DEFAULT_BROWSER_STORAGE_MIB).coerceIn(512, MAX_BROWSER_STORAGE_MIB)
+
+  fun setBrowserBudgets(context: Context, ramMiB: Int, swapMiB: Int, storageMiB: Int) {
+    require(ramMiB in 32..MAX_BROWSER_RAM_EXTRA_MIB) { "Browser extra RAM must be 32–2048 MiB." }
+    require(swapMiB in 0..MAX_BROWSER_SWAP_EXTRA_MIB) { "Browser extra swap must be 0–4096 MiB." }
+    require(storageMiB in 512..MAX_BROWSER_STORAGE_MIB) { "Browser storage budget must be 512–4096 MiB." }
+    check(context.getSharedPreferences(RESOURCE_PREFS, Context.MODE_PRIVATE).edit()
+      .putInt(BROWSER_RAM_MIB_KEY, ramMiB)
+      .putInt(BROWSER_SWAP_MIB_KEY, swapMiB)
+      .putInt(BROWSER_STORAGE_MIB_KEY, storageMiB)
+      .commit()) { "Could not save the headless browser budgets." }
+    synchronized(commandLock) {
+      shellSession?.let { session -> applySessionLimits(context, session, browserProcessPid(context) != null) }
+    }
+  }
+
+  private fun browserDirectory(context: Context) = File(workspace(context), ".boxmeta/browser")
+  private fun browserDataDirectory(context: Context) = File(base(context), "browser-data")
+  private fun browserProfilePidFile(context: Context) = File(browserDirectory(context), "chromium.pid")
+
+  private fun browserProcessPid(context: Context): Int? {
+    val pid = runCatching { browserProfilePidFile(context).readText().trim().toIntOrNull() }.getOrNull() ?: return null
+    if (pid <= 1) return null
+    val commandLine = runCatching { File("/proc/$pid/cmdline").readBytes().toString(Charsets.UTF_8) }.getOrNull().orEmpty()
+    if (!commandLine.contains("chromium-headless-shell")) return null
+    return pid.takeIf { File("/proc/$pid").isDirectory }
+  }
+
+  private fun browserProfileBytes(context: Context): Long =
+    directoryBytesWithoutFollowingLinks(browserDataDirectory(context)) +
+      directoryBytesWithoutFollowingLinks(browserDirectory(context))
+
+  private fun browserInstallBytes(context: Context): Long =
+    context.getSharedPreferences(RESOURCE_PREFS, Context.MODE_PRIVATE).getLong(BROWSER_INSTALL_BYTES_KEY, 0L).coerceAtLeast(0L)
+
+  fun browserInstalled(context: Context): Boolean {
+    val binary = File(rootFs(context), "usr/bin/chromium-headless-shell").canExecute()
+    val pythonModules = listOf("python3.14", "python3.13", "python3.12").any {
+      File(rootFs(context), "usr/lib/$it/site-packages/websockets").isDirectory
+    }
+    return binary && pythonModules
+  }
+
+  fun browserStorageUsedMiB(context: Context): Int =
+    ((browserInstallBytes(context) + browserProfileBytes(context)) / (1024L * 1024L)).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+
+  fun browserStatus(context: Context): String {
+    val installed = browserInstalled(context)
+    val running = browserProcessPid(context) != null
+    return buildString {
+      append(if (installed) "Chromium headless shell installed" else "Chromium headless shell not installed")
+      append(if (running) " · running" else " · stopped")
+      append(" · storage ").append(browserStorageUsedMiB(context)).append("/")
+        .append(browserStorageLimitMiB(context)).append(" MiB")
+    }
+  }
+
+  private fun copyBrowserController(context: Context) {
+    val target = File(rootFs(context), "usr/local/bin/boxmeta-browser.py")
+    check(target.parentFile?.exists() == true || target.parentFile?.mkdirs() == true) { "Cannot create the browser controller directory." }
+    context.assets.open("boxmeta-browser.py").use { input -> FileOutputStream(target).use { output -> input.copyTo(output) } }
+    target.setExecutable(true, false)
+  }
+
+  suspend fun installBrowser(context: Context): String = withContext(Dispatchers.IO) {
+    check(isInstalled(context)) { "Install Alpine Linux and its built-in tools first." }
+    val wasInstalled = browserInstalled(context)
+    val storageLimit = browserStorageLimitMiB(context).toLong() * 1024L * 1024L
+    check(base(context).usableSpace >= storageLimit + 128L * 1024L * 1024L) {
+      "Not enough free app storage for the configured browser budget. Free up space or increase available storage."
+    }
+    copyBrowserController(context)
+    val prefs = context.getSharedPreferences(RESOURCE_PREFS, Context.MODE_PRIVATE)
+    val beforeBytes = directoryBytesWithoutFollowingLinks(rootFs(context))
+    val command = "apk add --no-cache chromium-headless-shell py3-websockets"
+    val result = runCommand(context, command)
+    if (!result.startsWith("Exit code: 0")) {
+      return@withContext "Headless browser installation failed. Check Alpine community repository and network.\n$result"
+    }
+    val afterBytes = directoryBytesWithoutFollowingLinks(rootFs(context))
+    val previousInstallBytes = prefs.getLong(BROWSER_INSTALL_BYTES_KEY, 0L).coerceAtLeast(0L)
+    val installDelta = maxOf((afterBytes - beforeBytes).coerceAtLeast(0L), previousInstallBytes)
+    if (installDelta + browserProfileBytes(context) > storageLimit) {
+      if (!wasInstalled) {
+        runCatching { runCommand(context, "apk del chromium-headless-shell py3-websockets") }
+        error("Chromium installation exceeded the configured browser storage budget and was rolled back.")
+      }
+      error("The installed browser and its current profile exceed the new storage budget. Increase the browser storage budget or clear old profile/cache data; the existing browser was kept installed.")
+    }
+    check(prefs.edit().putLong(BROWSER_INSTALL_BYTES_KEY, installDelta).commit()) {
+      "Chromium installed, but browser storage accounting could not be saved."
+    }
+    val resourceFile = File(workspace(context), ".boxmeta/resource-limits")
+    resourceFile.parentFile?.mkdirs()
+    resourceFile.writeText(resourceDiagnostics(context))
+    copyBrowserController(context)
+    ensureBrowserInstructions(context)
+    // The pre-install shell may carry a restrictive RLIMIT_AS. Restart it so
+    // the next session detects Chromium and uses cgroup/PSS-RSS enforcement.
+    synchronized(commandLock) { closeShellLocked() }
+    "Chromium Headless Shell installed for ARM64. JavaScript, DevTools, console/errors, performance metrics and screenshots are ready. Installed footprint: ${installDelta / (1024L * 1024L)} MiB."
+  }
+
+  private fun ensureBrowserInstructions(context: Context) {
+    val tools = File(workspace(context), "TOOLS.md")
+    if (!tools.isFile) return
+    val current = tools.readText()
+    if (current.contains("boxmeta browser open")) return
+    tools.appendText(
+      "\n## Headless JavaScript browser (Chromium)\n" +
+        "Install it from the Agent Linux panel. Commands: boxmeta browser status; boxmeta browser start; " +
+        "boxmeta browser open https://example.com; boxmeta browser goto https://example.com --wait 3; " +
+        "boxmeta browser screenshot; boxmeta browser screenshot --full; boxmeta browser console; boxmeta browser errors; " +
+        "boxmeta browser performance; boxmeta browser html page.html; boxmeta browser evaluate \'document.title\'; boxmeta browser stop.\n" +
+        "Browser profile, cache, screenshots, HTML exports and console logs are stored under .boxmeta/browser/.\n"
+    )
+    syncWorkspaceToTree(context)
+  }
+
+  private fun applySessionLimits(context: Context, session: ShellSession, browserActive: Boolean) {
+    session.browserBudgetActive.set(browserActive)
+    val memoryMiB = memoryLimitMiB(context) + if (browserActive) browserRamExtraMiB(context) else 0
+    val swapMiB = swapLimitMiB(context) + if (browserActive) browserSwapExtraMiB(context) else 0
+    session.cgroupDirectory?.let { directory ->
+      writeControl(File(directory, "memory.max"), (memoryMiB.toLong() * 1024L * 1024L).toString())
+      writeControl(File(directory, "memory.swap.max"), (swapMiB.toLong() * 1024L * 1024L).toString())
+    }
+    val info = File(workspace(context), ".boxmeta/resource-limits")
+    info.parentFile?.mkdirs()
+    info.appendText("active_ram_limit_mib=$memoryMiB\nactive_swap_limit_mib=$swapMiB\nbrowser_budget_active=$browserActive\n")
+  }
   private data class CgroupLocation(val current: File)
 
   private fun cgroupV2Location(): CgroupLocation? = runCatching {
@@ -201,7 +353,7 @@ internal object LinuxSandboxManager {
     }
   }
 
-  private fun createSandboxCgroup(context: Context): File? {
+  private fun createSandboxCgroup(context: Context, browserActive: Boolean): File? {
     val parent = cgroupV2Location()?.current ?: return null
     val controllers = readControl(File(parent, "cgroup.controllers")).orEmpty()
     if ("memory" !in controllers.split(Regex("\\s+"))) return null
@@ -219,8 +371,10 @@ internal object LinuxSandboxManager {
     if ("memory" !in enabled.split(Regex("\\s+"))) return null
     val child = File(parent, "boxmeta-sandbox-" + android.os.Process.myPid() + "-" + UUID.randomUUID().toString().take(8))
     if (!child.mkdir()) return null
-    val memoryBytes = memoryLimitMiB(context).toLong() * 1024L * 1024L
-    val swapBytes = swapLimitMiB(context).toLong() * 1024L * 1024L
+    val memoryMiB = memoryLimitMiB(context) + if (browserActive) browserRamExtraMiB(context) else 0
+    val swapMiB = swapLimitMiB(context) + if (browserActive) browserSwapExtraMiB(context) else 0
+    val memoryBytes = memoryMiB.toLong() * 1024L * 1024L
+    val swapBytes = swapMiB.toLong() * 1024L * 1024L
     val configured = writeControl(File(child, "memory.max"), memoryBytes.toString()) &&
       File(child, "memory.swap.max").exists() &&
       writeControl(File(child, "memory.swap.max"), swapBytes.toString())
@@ -241,6 +395,11 @@ internal object LinuxSandboxManager {
     append("cpu_core=").append(selectedCpuCore(context)).append('\n')
     append("memory_limit_mib=").append(memoryLimitMiB(context)).append('\n')
     append("swap_limit_mib=").append(swapLimitMiB(context)).append('\n')
+    append("browser_ram_extra_mib=").append(browserRamExtraMiB(context)).append('\n')
+    append("browser_swap_extra_mib=").append(browserSwapExtraMiB(context)).append('\n')
+    append("browser_storage_limit_mib=").append(browserStorageLimitMiB(context)).append('\n')
+    append("browser_install_bytes=").append(browserInstallBytes(context)).append('\n')
+    append("browser_profile_bytes=").append(browserProfileBytes(context)).append('\n')
     append(cgroupDiagnostics())
   }
 
@@ -439,6 +598,10 @@ internal object LinuxSandboxManager {
       File(staging, ".boxmeta-alpine-version").writeText(ALPINE_VERSION)
       File(staging, "usr/local/bin/boxmeta").writeText(BOXMETA_COMMANDS)
       File(staging, "usr/local/bin/boxmeta").setExecutable(true, false)
+      context.assets.open("boxmeta-browser.py").use { input ->
+        FileOutputStream(File(staging, "usr/local/bin/boxmeta-browser.py")).use { output -> input.copyTo(output) }
+      }
+      File(staging, "usr/local/bin/boxmeta-browser.py").setExecutable(true, false)
 
       check(directoryBytesWithoutFollowingLinks(staging) <= MAX_ROOTFS_BYTES) {
         "The extracted Alpine root filesystem exceeds the 96 MiB bootstrap limit."
@@ -490,6 +653,13 @@ internal object LinuxSandboxManager {
         shellSession = session
       }
       val active = checkNotNull(session)
+      val isBrowserCommand = trimmed.startsWith("boxmeta browser ")
+      val isBrowserInstall = trimmed.contains("apk add") && trimmed.contains("chromium-headless-shell")
+      val browserAlreadyRunning = browserProcessPid(context) != null
+      val browserMayStart = isBrowserInstall ||
+        Regex("^boxmeta\\s+browser\\s+(start|open|goto|screenshot|performance|console|errors|html|evaluate)\\b")
+          .containsMatchIn(trimmed)
+      applySessionLimits(context, active, browserAlreadyRunning || browserMayStart)
       val marker = "__BOXMETA_DONE_" + UUID.randomUUID().toString().replace("-", "") + ":"
       val markerPrefix = "\n" + marker
       try {
@@ -564,6 +734,7 @@ internal object LinuxSandboxManager {
           if (statusEnd >= 0) {
             outputWasTruncated = appendBounded(output, pending.substring(0, markerAt)) || outputWasTruncated
             val exitCode = pending.substring(statusStart, statusEnd).trim().toIntOrNull()
+            applySessionLimits(context, active, browserProcessPid(context) != null)
             syncWorkspaceToTree(context)
             val afterBytes = directoryBytesWithoutFollowingLinks(localWorkspace)
             return buildString {
@@ -593,6 +764,8 @@ internal object LinuxSandboxManager {
     }
     helper.writeText(BOXMETA_COMMANDS)
     helper.setExecutable(true, false)
+    copyBrowserController(context)
+    browserDataDirectory(context).mkdirs()
   }
 
   private fun installBuiltinTools(context: Context): String {
@@ -634,6 +807,7 @@ internal object LinuxSandboxManager {
     File(root, "projects").mkdirs()
     File(root, "notes").mkdirs()
     if (created) syncWorkspaceToTree(context)
+    ensureBrowserInstructions(context)
   }
 
   private val BOXMETA_COMMANDS = """
@@ -642,6 +816,10 @@ internal object LinuxSandboxManager {
     ROOT=/workspace
     SNAPSHOTS="${'$'}ROOT/.boxmeta/snapshots"
     case "${'$'}{1:-help}" in
+      browser
+        shift
+        exec python3 /usr/local/bin/boxmeta-browser.py "$@"
+        ;;
       snapshot
         case "${'$'}{2:-list}" in
           create
@@ -675,6 +853,7 @@ internal object LinuxSandboxManager {
         echo "Resource diagnostics:"
         cat "$ROOT/.boxmeta/resource-limits" 2>/dev/null || true
         echo "CPU: a single selected logical CPU where Android taskset is available."
+        echo "Browser: ARM64 Chromium Headless Shell with localhost-only DevTools Protocol; install from the Linux panel."
         ;;
       *)
         echo "Boxmeta Agent Linux helper"
@@ -682,6 +861,9 @@ internal object LinuxSandboxManager {
         echo "  boxmeta snapshot create [NAME]"
         echo "  boxmeta snapshot list"
         echo "  boxmeta snapshot restore NAME"
+        echo "  boxmeta browser status|start|open URL|goto URL"
+        echo "  boxmeta browser screenshot [FILE] [--full]"
+        echo "  boxmeta browser console|errors|performance|html [FILE]|evaluate JS|stop"
         ;;
     esac
   """.trimIndent()
@@ -744,7 +926,12 @@ internal object LinuxSandboxManager {
     CPU, RAM and swap settings plus cgroup diagnostics are visible in
     /workspace/.boxmeta/resource-limits. The Agent can use linuxShell for
     approved commands, Python, BeautifulSoup/lxml HTML inspection, w3m text
-    browsing, FFmpeg, Git, downloads and project files.
+    browsing, FFmpeg, Git, downloads and project files. Once installed, use
+    boxmeta browser open URL, goto URL --wait 3, screenshot [FILE] [--full],
+    console, errors, performance, html [FILE], evaluate JAVASCRIPT and stop.
+    Chromium uses CDP over localhost only and its own configurable RAM, swap
+    and storage budget. Browser screenshots, HTML and console exports live
+    under /workspace/.boxmeta/browser/.
     Downloads require network access and user command approval. Android SDK/NDK
     and APK build toolchains are intentionally excluded.
   """
@@ -812,27 +999,40 @@ internal object LinuxSandboxManager {
 
   private fun startShell(context: Context): ShellSession {
     val guest = rootFs(context)
+    check(File(guest, "var/lib/boxmeta-browser").exists() ||
+      File(guest, "var/lib/boxmeta-browser").mkdirs()) {
+      "Cannot prepare the private Chromium profile mount point."
+    }
     val dollar = '$'
-    val memoryLimitKb = memoryLimitMiB(context) * 1024
+    // Reserve the optional browser headroom in RLIMIT_AS up front. The kernel
+    // cgroup (or process-tree monitor fallback) applies the smaller active cap.
+    val memoryLimitKb = (memoryLimitMiB(context) + browserRamExtraMiB(context)) * 1024
     val selectedCore = selectedCpuCore(context)
-    val memoryLimitBytes = memoryLimitMiB(context).toLong() * 1024L * 1024L
     val resourceInfo = File(workspace(context), ".boxmeta/resource-limits")
     resourceInfo.parentFile?.mkdirs()
     resourceInfo.writeText(resourceDiagnostics(context) +
       "ram_enforcement=cgroup-v2-memory.max-when-delegated;otherwise-process-tree-pss+RLIMIT_AS\n" +
       "swap_enforcement=cgroup-v2-memory.swap.max-when-delegated;otherwise-unavailable\n"
     )
-    val initScript = listOf(
+    val initCommands = mutableListOf(
       "saved_dir=" + dollar + "(cat /workspace/.boxmeta-cwd 2>/dev/null || printf /workspace)",
       "case \"" + dollar + "saved_dir\" in /*) ;; *) saved_dir=/workspace ;; esac",
       "cd \"" + dollar + "saved_dir\" 2>/dev/null || cd /workspace",
       "ulimit -c 0 2>/dev/null || true",
       "ulimit -n 256 2>/dev/null || true",
-      "ulimit -v " + memoryLimitKb + " 2>/dev/null || true",
+    )
+    // Chromium reserves large virtual address ranges; RLIMIT_AS is unsuitable
+    // for a browser process. Once installed, use cgroup memory.max or the
+    // process-tree PSS/RSS watchdog for the whole shell/browser process tree.
+    if (!browserInstalled(context)) {
+      initCommands.add("ulimit -v " + memoryLimitKb + " 2>/dev/null || true")
+    }
+    initCommands.addAll(listOf(
       "ulimit -t 300 2>/dev/null || true",
       "ulimit -f 1048576 2>/dev/null || true",
       "exec /bin/sh",
-    ).joinToString("\n")
+    ))
+    val initScript = initCommands.joinToString("\n")
     val command = mutableListOf<String>()
     val hostTaskset = File("/system/bin/taskset")
     val hostAffinityApplied = hostTaskset.canExecute() && selectedCore < 64
@@ -849,6 +1049,7 @@ internal object LinuxSandboxManager {
       "-b", "/dev/random:/dev/random",
       "-b", "/dev/urandom:/dev/urandom",
       "-b", workspace(context).absolutePath + ":/workspace",
+      "-b", browserDataDirectory(context).absolutePath + ":/var/lib/boxmeta-browser",
       "-w", "/workspace",
     ))
     val guestTaskset = File(guest, "usr/bin/taskset")
@@ -861,13 +1062,15 @@ internal object LinuxSandboxManager {
       command.addAll(listOf("/bin/sh", "-c", initScript))
     }
     serviceContext = context.applicationContext
+    browserDataDirectory(context).mkdirs()
     try {
       LinuxSandboxForegroundService.start(context)
     } catch (error: Exception) {
       serviceContext = null
       throw IllegalStateException("Could not start the persistent Linux foreground service.", error)
     }
-    val cgroupDirectory = createSandboxCgroup(context)
+    val browserAlreadyActive = browserProcessPid(context) != null
+    val cgroupDirectory = createSandboxCgroup(context, browserAlreadyActive)
     val launchGate = File(base(context), "linux-launch-" + UUID.randomUUID().toString() + ".ready")
     launchGate.parentFile?.mkdirs()
     launchGate.delete()
@@ -924,23 +1127,51 @@ internal object LinuxSandboxManager {
     val writer = BufferedWriter(java.io.OutputStreamWriter(process.outputStream, Charsets.UTF_8))
     val session = ShellSession(
       process = process, writer = writer, output = queue, cgroupDirectory = activeCgroup,
+      browserBudgetActive = AtomicBoolean(browserAlreadyActive),
     )
     val memoryGuard = Thread({
+      var lastBrowserStorageCheckNanos = 0L
       while (process.isAlive && !session.memoryExceeded.get()) {
-        val cgroupUsage = activeCgroup?.let { readControl(File(it, "memory.current"))?.toLongOrNull() }
-        val processUsage = if (activeCgroup == null) {
-          runCatching { processTreeUsage(process.pid().toInt()) }.getOrNull()?.memoryBytes
+        val browserPid = browserProcessPid(context)
+        val browserUsage = browserPid?.let { runCatching { processTreeUsage(it) }.getOrNull() }
+        val shellUsage = if (activeCgroup == null) {
+          runCatching { processTreeUsage(process.pid().toInt()) }.getOrNull()
         } else null
+        val processUsage = if (activeCgroup == null) {
+          (shellUsage?.memoryBytes ?: 0L) + (browserUsage?.memoryBytes ?: 0L)
+        } else null
+        val cgroupUsage = activeCgroup?.let { readControl(File(it, "memory.current"))?.toLongOrNull() }
         val measuredBytes = cgroupUsage ?: processUsage
-        if (measuredBytes != null && measuredBytes > memoryLimitBytes &&
+        val effectiveMemoryLimit = (memoryLimitMiB(context) +
+          if (session.browserBudgetActive.get()) browserRamExtraMiB(context) else 0).toLong() * 1024L * 1024L
+        if (measuredBytes != null && measuredBytes > effectiveMemoryLimit &&
           session.memoryExceeded.compareAndSet(false, true)
         ) {
           if (activeCgroup != null) writeControl(File(activeCgroup, "cgroup.kill"), "1")
           else {
-            val usage = runCatching { processTreeUsage(process.pid().toInt()) }.getOrNull()
-            killProcessTree(process, usage?.pids.orEmpty())
+            val combinedPids = (shellUsage?.pids.orEmpty() + browserUsage?.pids.orEmpty()).distinct()
+            for (pid in combinedPids.asReversed()) runCatching { android.os.Process.killProcess(pid) }
+            runCatching { process.destroyForcibly() }
           }
           break
+        }
+        val nowNanos = System.nanoTime()
+        if (browserPid != null &&
+          nowNanos - lastBrowserStorageCheckNanos >= TimeUnit.SECONDS.toNanos(5)
+        ) {
+          lastBrowserStorageCheckNanos = nowNanos
+          val used = browserInstallBytes(context) + browserProfileBytes(context)
+          val max = browserStorageLimitMiB(context).toLong() * 1024L * 1024L
+          if (used > max) {
+            browserUsage?.pids.orEmpty().asReversed().forEach { pid ->
+              runCatching { android.os.Process.killProcess(pid) }
+            }
+            runCatching {
+              File(browserDirectory(context), "storage-limit.txt")
+                .writeText("Browser stopped: storage budget exceeded ($used bytes > $max bytes).\n")
+            }
+            applySessionLimits(context, session, false)
+          }
         }
         try {
           Thread.sleep(250)
@@ -982,7 +1213,10 @@ internal object LinuxSandboxManager {
       return
     }
     shellSession = null
-    val pids = processTreeUsage(session.process.pid().toInt())?.pids.orEmpty()
+    val browserPids = serviceContext?.let { context ->
+      browserProcessPid(context)?.let { pid -> processTreeUsage(pid)?.pids.orEmpty() }.orEmpty()
+    }.orEmpty()
+    val pids = (processTreeUsage(session.process.pid().toInt())?.pids.orEmpty() + browserPids).distinct()
     runCatching { session.writer.close() }
     if (session.cgroupDirectory != null) {
       writeControl(File(session.cgroupDirectory, "cgroup.kill"), "1")

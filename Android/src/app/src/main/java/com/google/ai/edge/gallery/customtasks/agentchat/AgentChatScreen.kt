@@ -149,6 +149,12 @@ fun AgentChatScreen(
   val linuxAvailableCores = remember { LinuxSandboxManager.availableCpuCores(context) }
   var linuxSelectedCpuCore by remember { mutableStateOf(LinuxSandboxManager.selectedCpuCore(context)) }
   var linuxMemoryLimitMiB by remember { mutableStateOf(LinuxSandboxManager.memoryLimitMiB(context)) }
+  var linuxSwapLimitMiB by remember { mutableStateOf(LinuxSandboxManager.swapLimitMiB(context)) }
+  var browserRamExtraMiB by remember { mutableStateOf(LinuxSandboxManager.browserRamExtraMiB(context)) }
+  var browserSwapExtraMiB by remember { mutableStateOf(LinuxSandboxManager.browserSwapExtraMiB(context)) }
+  var browserStorageLimitMiB by remember { mutableStateOf(LinuxSandboxManager.browserStorageLimitMiB(context)) }
+  var browserInstalled by remember { mutableStateOf(LinuxSandboxManager.browserInstalled(context)) }
+  var browserStatus by remember { mutableStateOf(LinuxSandboxManager.browserStatus(context)) }
   val agentUiScope = rememberCoroutineScope()
   val workspacePicker = rememberLauncherForActivityResult(
     contract = ActivityResultContracts.OpenDocumentTree(),
@@ -496,6 +502,12 @@ fun AgentChatScreen(
       availableCores = linuxAvailableCores,
       selectedCpuCore = linuxSelectedCpuCore,
       memoryLimitMiB = linuxMemoryLimitMiB,
+      swapLimitMiB = linuxSwapLimitMiB,
+      browserInstalled = browserInstalled,
+      browserStatus = browserStatus,
+      browserRamExtraMiB = browserRamExtraMiB,
+      browserSwapExtraMiB = browserSwapExtraMiB,
+      browserStorageLimitMiB = browserStorageLimitMiB,
       onSelectCpuCore = { core ->
         try {
           LinuxSandboxManager.setSelectedCpuCore(context, core)
@@ -512,6 +524,50 @@ fun AgentChatScreen(
           linuxStatus = "Linux guest RAM limit set to $memoryMiB MiB. It applies to the next shell session."
         } catch (error: Exception) {
           linuxStatus = "Could not save RAM limit: " + (error.message ?: "unknown error")
+        }
+      },
+      onSaveSwapLimit = { swapMiB ->
+        try {
+          LinuxSandboxManager.setSwapLimitMiB(context, swapMiB)
+          linuxSwapLimitMiB = swapMiB
+          linuxStatus = "Linux swap limit set to $swapMiB MiB. Native enforcement requires cgroup v2 delegation."
+        } catch (error: Exception) {
+          linuxStatus = "Could not save swap limit: " + (error.message ?: "unknown error")
+        }
+      },
+      onSaveBrowserBudget = { ramMiB, swapMiB, storageMiB ->
+        try {
+          LinuxSandboxManager.setBrowserBudgets(context, ramMiB, swapMiB, storageMiB)
+          browserRamExtraMiB = ramMiB
+          browserSwapExtraMiB = swapMiB
+          browserStorageLimitMiB = storageMiB
+          browserStatus = LinuxSandboxManager.browserStatus(context)
+          linuxStatus = "Browser budgets saved: +$ramMiB MiB RAM, +$swapMiB MiB swap, $storageMiB MiB storage."
+        } catch (error: Exception) {
+          linuxStatus = "Could not save browser budgets: " + (error.message ?: "unknown error")
+        }
+      },
+      onInstallBrowser = {
+        if (!linuxBusy) {
+          linuxBusy = true
+          linuxStatus = "Installing ARM64 Chromium Headless Shell and DevTools dependencies…"
+          agentUiScope.launch {
+            try {
+              val result = withContext(kotlinx.coroutines.Dispatchers.IO) {
+                LinuxSandboxManager.installBrowser(context)
+              }
+              linuxOutput = result
+              browserInstalled = LinuxSandboxManager.browserInstalled(context)
+              browserStatus = LinuxSandboxManager.browserStatus(context)
+              linuxStatus = result
+            } catch (error: Exception) {
+              linuxStatus = "Headless browser installation failed: " + (error.message ?: "unknown error")
+              browserInstalled = LinuxSandboxManager.browserInstalled(context)
+              browserStatus = LinuxSandboxManager.browserStatus(context)
+            } finally {
+              linuxBusy = false
+            }
+          }
         }
       },
       onChooseWorkspace = { workspacePicker.launch(null) },
@@ -538,6 +594,7 @@ fun AgentChatScreen(
       },
       onStopSession = {
         LinuxSandboxManager.stopSession()
+        browserStatus = LinuxSandboxManager.browserStatus(context)
         linuxStatus = "Background Linux session stopped."
       },
       onDismiss = { showLinuxTerminal = false },
@@ -581,6 +638,8 @@ fun AgentChatScreen(
                   "Linux command failed: " + (error.message ?: "unknown error")
                 }
                 linuxOutput = output
+                browserInstalled = LinuxSandboxManager.browserInstalled(context)
+                browserStatus = LinuxSandboxManager.browserStatus(context)
                 action.result.complete(output)
                 linuxBusy = false
               }

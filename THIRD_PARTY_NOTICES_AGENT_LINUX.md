@@ -21,3 +21,12 @@ The Agent-only Linux workspace uses these upstream components:
 The app builds PRoot from its upstream sources during CI; no PRoot binary is
 downloaded at runtime. The Alpine root filesystem stays in Boxmeta's private
 app data. This is a PRoot userspace, not a virtual machine or a separate kernel.
+
+- **Chromium Headless Shell**. Optional ARM64 package `chromium-headless-shell`
+  is installed on user request from Alpine Linux 3.25 community. Alpine package
+  metadata identifies it as BSD-3-Clause. The package and its dependencies are
+  installed into the private Alpine root filesystem, not bundled in the APK.
+  Package metadata: https://pkgs.alpinelinux.org/package/v3.25/community/aarch64/chromium-headless-shell
+- **Python websockets**. Optional `py3-websockets` package 17.4-r0 is installed
+  on user request from Alpine Linux 3.25 community and is BSD-3-Clause.
+  Package metadata: https://pkgs.alpinelinux.org/package/v3.25/community/aarch64/py3-websockets
