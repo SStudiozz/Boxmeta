@@ -422,36 +422,36 @@ internal object LinuxSandboxManager {
     #!/bin/sh
     set -eu
     ROOT=/workspace
-    SNAPSHOTS="$ROOT/.boxmeta/snapshots"
-    case "${1:-help}" in
-      snapshot)
-        case "${2:-list}" in
-          create)
-            mkdir -p "$SNAPSHOTS"
-            name="${3:-$(date -u +%Y%m%dT%H%M%SZ)}"
-            case "$name" in *[!A-Za-z0-9_.-]*|'') echo "Invalid snapshot name" >&2; exit 2;; esac
-            tar -czf "$SNAPSHOTS/$name.tar.gz" --exclude='./.boxmeta/snapshots' -C "$ROOT" .
-            echo "Snapshot created: $name"
+    SNAPSHOTS="${'ROOT/.boxmeta/snapshots"}ROOT/.boxmeta/snapshots"
+    case "${'{1:-help}" in}{1:-help}" in
+      snapshot
+        case "${'{2:-list}" in}{2:-list}" in
+          create
+            mkdir -p "${'SNAPSHOTS"}SNAPSHOTS"
+            name="${'{3:-$(date -u +%Y%m%dT%H%M%SZ)}"}{3:-${'(date -u +%Y%m%dT%H%M%SZ)}"}(date -u +%Y%m%dT%H%M%SZ)}"
+            case "${'name" in *[!A-Za-z0-9_.-]*|'') echo "Invalid snapshot name" >&2; exit 2;; esac}name" in *[!A-Za-z0-9_.-]*|'') echo "Invalid snapshot name" >&2; exit 2;; esac
+            tar -czf "${'SNAPSHOTS/$name.tar.gz" --exclude='./.boxmeta/snapshots' -C "$ROOT" .}SNAPSHOTS/${'name.tar.gz" --exclude='./.boxmeta/snapshots' -C "$ROOT" .}name.tar.gz" --exclude='./.boxmeta/snapshots' -C "${'ROOT" .}ROOT" .
+            echo "Snapshot created: ${'name"}name"
             ;;
-          list)
-            mkdir -p "$SNAPSHOTS"
-            ls -1 "$SNAPSHOTS"/*.tar.gz 2>/dev/null || echo "No snapshots yet."
+          list
+            mkdir -p "${'SNAPSHOTS"}SNAPSHOTS"
+            ls -1 "${'SNAPSHOTS"/*.tar.gz 2>/dev/null || echo "No snapshots yet."}SNAPSHOTS"/*.tar.gz 2>/dev/null || echo "No snapshots yet."
             ;;
-          restore)
-            name="${3:-}"
-            case "$name" in *[!A-Za-z0-9_.-]*|'') echo "Usage: boxmeta snapshot restore NAME" >&2; exit 2;; esac
-            archive="$SNAPSHOTS/$name.tar.gz"
-            test -f "$archive" || { echo "Snapshot not found: $name" >&2; exit 1; }
-            tar -tzf "$archive" | awk 'BEGIN{bad=0} /^\//{bad=1} {n=split($0,a,"/"); for(i=1;i<=n;i++) if(a[i]=="..") bad=1} END{exit bad}'
-            tar -xzf "$archive" -C "$ROOT"
-            echo "Snapshot restored over the current workspace: $name"
+          restore
+            name="${'{3:-}"}{3:-}"
+            case "${'name" in *[!A-Za-z0-9_.-]*|'') echo "Usage: boxmeta snapshot restore NAME" >&2; exit 2;; esac}name" in *[!A-Za-z0-9_.-]*|'') echo "Usage: boxmeta snapshot restore NAME" >&2; exit 2;; esac
+            archive="${'SNAPSHOTS/$name.tar.gz"}SNAPSHOTS/${'name.tar.gz"}name.tar.gz"
+            test -f "${'archive" || { echo "Snapshot not found: $name" >&2; exit 1; }}archive" || { echo "Snapshot not found: ${'name" >&2; exit 1; }}name" >&2; exit 1; }
+            tar -tzf "${'archive" | awk 'BEGIN{bad=0} /^\//{bad=1} {n=split($0,a,"/"); for(i=1;i<=n;i++) if(a[i]=="..") bad=1} END{exit bad}'}archive" | awk 'BEGIN{bad=0} /^\//{bad=1} {n=split(${'0,a,"/"); for(i=1;i<=n;i++) if(a[i]=="..") bad=1} END{exit bad}'}0,a,"/"); for(i=1;i<=n;i++) if(a[i]=="..") bad=1} END{exit bad}'
+            tar -xzf "${'archive" -C "$ROOT"}archive" -C "${'ROOT"}ROOT"
+            echo "Snapshot restored over the current workspace: ${'name"}name"
             ;;
           *) echo "Usage: boxmeta snapshot create [NAME] | list | restore NAME"; exit 2;;
         esac
         ;;
-      status)
-        echo "Workspace: $ROOT"
-        du -sh "$ROOT" 2>/dev/null || true
+      status
+        echo "Workspace: ${'ROOT"}ROOT"
+        du -sh "${'ROOT" 2>/dev/null || true}ROOT" 2>/dev/null || true
         echo "Per-process limits: 150 MiB address space, 300 CPU seconds, 512 MiB max file size."
         echo "Whole-guest RAM/swap quotas and CPU affinity are not enforceable by PRoot."
         ;;
@@ -464,7 +464,6 @@ internal object LinuxSandboxManager {
         ;;
     esac
   """.trimIndent()
-
   private val WORKSPACE_README = """
     # Boxmeta Agent Linux workspace
 
