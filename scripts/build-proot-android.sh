@@ -363,7 +363,7 @@ sysroot_flags = '''export CFLAGS="$DEF_CFLAGS"
 fi
 
 # The NDK target-prefixed Clang wrapper sets --target but omits --sysroot.
-export CFLAGS="${CFLAGS:+$CFLAGS }--sysroot=$TOOLCHAIN/sysroot"
+export CFLAGS="${CFLAGS:+$CFLAGS }--sysroot=$TOOLCHAIN/sysroot -D_GNU_SOURCE"
 '''
 if make_talloc.count(needle) != 1:
     raise SystemExit("Could not find the exact Talloc CFLAGS setup.")
