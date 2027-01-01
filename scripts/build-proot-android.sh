@@ -33,6 +33,24 @@ chmod +x ./*.sh
 ./get-talloc.sh
 ./get-proot.sh
 
+# Android hides telldir()/seekdir() unless the feature-test macro is visible
+# before any system header. The legacy Talloc test source does not define it,
+# and the builder's make-talloc-static.sh resets CFLAGS after our environment
+# setup. Fix the test translation unit directly, before Waf configures/builds.
+python3 - "$WORK_DIR/build/talloc-2.1.14/lib/replace/test/os2_delete.c" <<'PY'
+from pathlib import Path
+import sys
+
+path = Path(sys.argv[1])
+source = path.read_text()
+define = "#define _GNU_SOURCE 1"
+if define not in source:
+    path.write_text(define + "\\n" + source)
+    print("Enabled GNU directory API declarations in Talloc os2_delete test.")
+else:
+    print("Talloc os2_delete already enables GNU directory APIs.")
+PY
+
 # talloc 2.1.14 bundles a Python-2-era Waf. Convert its syntax, then normalize
 # two Python-2 runtime assumptions that lib2to3 does not handle.
 TALLOC_DIR="$WORK_DIR/build/talloc-2.1.14"
