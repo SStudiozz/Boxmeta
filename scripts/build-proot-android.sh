@@ -168,7 +168,7 @@ ccroot = ccroot_path.read_text()
 needle = "p.stdin.write('\\n')"
 if ccroot.count(needle) != 1:
     raise SystemExit("Could not find the Python-2 text write in Waf get_cc_version.")
-ccroot = ccroot.replace(needle, "p.stdin.write(b'\\n')")
+ccroot = ccroot.replace(needle, "p.stdin.write('\\n')")
 
 # Waf's bundled Python-2.5 subprocess clone compares os.read() byte strings
 # with text strings. Under Python 3 an empty exec-error pipe is b'', so the
@@ -293,36 +293,44 @@ assert binascii.unhexlify(b"00ff") == b"\x00\xff"
 PY
 
 
-# Waf 1.5.19 ships a Python-2-era subprocess clone (pproc.py). Its custom
-# pipe communication passes str objects to os.write() under Python 3.11,
-# producing "a bytes-like object is required, not 'str'" for every compiler
-# probe. Use Python 3's maintained subprocess implementation instead; it
-# preserves the Popen/PIPE/STDOUT API consumed by Waf.
+# Waf 1.5.19 expects Python 2's text-stream behavior from pproc.Popen.
+# Python 3's subprocess defaults to binary pipes, so restore the legacy API
+# by enabling universal_newlines unless a caller explicitly requests binary.
 python3 - "$TALLOC_DIR/third_party/waf/wafadmin/pproc.py" <<'PY'
 from pathlib import Path
-import subprocess
+import importlib.util
 import sys
 
 path = Path(sys.argv[1])
 path.write_text(
-    '"""Python 3 subprocess compatibility shim for legacy Waf."""\n'
-    'from subprocess import *  # noqa: F401,F403 - preserve Waf pproc API\n'
+    '"""Text-compatible Python 3 subprocess shim for legacy Waf."""\\n'
+    'from subprocess import *  # noqa: F401,F403 - preserve Waf pproc API\\n'
+    'import subprocess as _subprocess\\n'
+    '\\n'
+    'class Popen(_subprocess.Popen):\\n'
+    '    def __init__(self, *args, **kwargs):\\n'
+    '        if "text" not in kwargs and "universal_newlines" not in kwargs:\\n'
+    '            kwargs["universal_newlines"] = True\\n'
+    '        super().__init__(*args, **kwargs)\\n'
 )
 
-# Exercise both output capture and stdin handling before starting configure.
-proc = subprocess.Popen(
-    [sys.executable, "-c", "import sys; data=sys.stdin.buffer.read(); "
-     "sys.stdout.buffer.write(data + b'|ok')"],
-    stdin=subprocess.PIPE,
-    stdout=subprocess.PIPE,
-    stderr=subprocess.PIPE,
+# Import and exercise the exact shim Waf will load.
+spec = importlib.util.spec_from_file_location("_boxmeta_waf_pproc", path)
+if spec is None or spec.loader is None:
+    raise SystemExit("Could not import the generated Waf subprocess shim.")
+pproc = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(pproc)
+proc = pproc.Popen(
+    [sys.executable, "-c", "import sys; data=sys.stdin.read(); sys.stdout.write(data + '|ok')"],
+    stdin=pproc.PIPE,
+    stdout=pproc.PIPE,
+    stderr=pproc.PIPE,
 )
-out, err = proc.communicate(input=b"waf-probe")
-if proc.returncode != 0 or out != b"waf-probe|ok" or err:
-    raise SystemExit("Python 3 subprocess compatibility self-test failed.")
-print("Replaced legacy Waf pproc with Python 3 subprocess; pipe self-test passed.")
+out, err = proc.communicate(input="waf-probe")
+if proc.returncode != 0 or out != "waf-probe|ok" or err != "":
+    raise SystemExit("Waf text-mode subprocess compatibility self-test failed.")
+print("Installed text-compatible Waf subprocess shim; text-pipe self-test passed.")
 PY
-
 ./make-talloc-static.sh
 ./make-proot-for-apk.sh
 
