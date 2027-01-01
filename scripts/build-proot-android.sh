@@ -227,7 +227,7 @@ if utils.count(exec_needle) != 1:
     raise SystemExit("Could not find the exact Waf task subprocess boundary.")
 utils = utils.replace(
     exec_needle,
-    "kw.setdefault('universal_newlines', True)\\n\\t\\tproc = pproc.Popen(s, **kw)",
+    "kw.setdefault('universal_newlines', True)\n\t\tproc = pproc.Popen(s, **kw)",
     1,
 )
 utils_path.write_text(utils)
