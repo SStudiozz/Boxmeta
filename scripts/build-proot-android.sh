@@ -137,12 +137,12 @@ if guard_count != 1:
 options_path.write_text(options)
 PY
 
-python3 - "$TALLOC_DIR/third_party/waf/wafadmin/Tools/ccroot.py" "$TALLOC_DIR/third_party/waf/wafadmin/pproc.py" "$WORK_DIR/make-talloc-static.sh" <<'PY'
+python3 - "$TALLOC_DIR/third_party/waf/wafadmin/Tools/ccroot.py" "$TALLOC_DIR/third_party/waf/wafadmin/pproc.py" "$TALLOC_DIR/buildtools/wafsamba/samba_conftests.py" "$WORK_DIR/make-talloc-static.sh" <<'PY'
 from pathlib import Path
 import re
 import sys
 
-ccroot_path, pproc_path, make_talloc_path = map(Path, sys.argv[1:])
+ccroot_path, pproc_path, samba_conftests_path, make_talloc_path = map(Path, sys.argv[1:])
 ccroot = ccroot_path.read_text()
 # Waf 1.x assumes Python 2 text pipes. Under Python 3.11, Popen(stdin=PIPE)
 # is binary, so the str write raises TypeError before the compiler is checked.
@@ -166,6 +166,26 @@ for old, new, expected in (
         raise SystemExit("Unexpected legacy Waf pproc.py source: %r count was %d, expected %d." % (old, pproc.count(old), expected))
     pproc = pproc.replace(old, new)
 pproc_path.write_text(pproc)
+
+# Talloc 2.1.14's Samba CHECK_STANDARD_LIBPATH() splits the command output
+# with a text delimiter. Waf's Python 3 subprocess path returns bytes, so
+# decode it before splitting; otherwise TypeError is hidden as a generic
+# "Unexpected error running" compiler-probe failure.
+samba_conftests = samba_conftests_path.read_text()
+samba_conftests, count = re.subn(
+    r"(?m)^([ \\t]*)out = Utils\\.cmd_output\\(cmd\\)\\.split\\('\\\\n'\\)$",
+    lambda m: (
+        m.group(1) + "output = Utils.cmd_output(cmd)\\n" +
+        m.group(1) + "if isinstance(output, bytes):\\n" +
+        m.group(1) + "    output = output.decode('utf-8', errors='replace')\\n" +
+        m.group(1) + "out = output.split('\\\\n')"
+    ),
+    samba_conftests,
+    count=1,
+)
+if count != 1:
+    raise SystemExit("Could not patch the Python-2 bytes/text split in CHECK_STANDARD_LIBPATH.")
+samba_conftests_path.write_text(samba_conftests)
 
 # Decode compiler macro output before Waf parses it. Its original str(bytes)
 # conversion produces a repr with escaped newlines on Python 3.
