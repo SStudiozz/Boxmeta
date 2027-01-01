@@ -150,8 +150,8 @@ import sys
 path = Path(sys.argv[1])
 source = path.read_text()
 source, count = re.subn(
-    r"(?m)^([ \\t]*)# if the folder already exists, remove it\\n\\1try:\\n\\1[ \\t]+shutil\\.rmtree\\(dir\\)\\n\\1except OSError:\\n\\1[ \\t]+pass\\n",
-    lambda m: m.group(1) + "# Do not delete a directory that may be the cwd of a nested configuration check.\\n",
+    r"(?m)^([ \t]*)# if the folder already exists, remove it\n\1try:\n\1[ \t]+shutil\.rmtree\(dir\)\n\1except OSError:\n\1[ \t]+pass\n",
+    lambda m: m.group(1) + "# Do not delete a directory that may be the cwd of a nested configuration check.\n",
     source,
     count=1,
 )
