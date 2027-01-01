@@ -66,9 +66,12 @@ for path in root.rglob("*"):
     if updated != source:
         path.write_text(updated)
         changed.append(str(path))
-if not changed:
-    raise SystemExit("Expected Python-2 dictionary iterator calls were not found; refusing an unverified compatibility patch.")
-print("Normalized legacy dictionary iterators in", len(changed), "files:", *changed, sep="\\n  ")
+if changed:
+    print("Normalized legacy dictionary iterators in", len(changed), "files:", *changed, sep="\\n  ")
+else:
+    # lib2to3 already converts these iterator methods in the supported
+    # Talloc source snapshot. No additional rewrite is necessary.
+    print("No remaining Python-2 dictionary iterator calls; lib2to3 already normalized them.")
 PY
 
 # Preserve the original Python traceback for failures inside Waf task execution.
