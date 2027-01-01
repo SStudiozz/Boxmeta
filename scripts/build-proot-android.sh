@@ -266,17 +266,17 @@ for old, new in (
     if task.count(old) != 1:
         raise SystemExit("Could not find the exact Task.py hash update site: %r" % old)
     task = task.replace(old, new, 1)
-# Waf 1.5.19's original source uses sig.encode('hex'). The later
-# compatibility pass below rewrites that Python-2 codec call to binascii.hexlify,
-# so patch the original form here rather than matching the not-yet-created form.
-hexlify_needle = "ssig = sig.encode('hex')"
-if task.count(hexlify_needle) != 1:
-    raise SystemExit("Could not find the exact original Waf task-signature hex codec call.")
-task = task.replace(
-    hexlify_needle,
-    "ssig = __import__('binascii').hexlify(sig.encode('utf-8') if isinstance(sig, str) else sig).decode('ascii')",
-    1,
+# Waf 1.5.19's post_run signature line is rewritten by 2to3 into a
+# binascii.hexlify(sig) call. Match the actual converted statement rather than
+# assuming one specific spelling of the binascii reference.
+task, hexlify_count = re.subn(
+    r"(?m)^([ \\t]*)ssig = .*hexlify\\(sig\\)\\s*$",
+    lambda match: match.group(1) + "ssig = __import__('binascii').hexlify(sig.encode('utf-8') if isinstance(sig, str) else sig).decode('ascii')",
+    task,
+    count=1,
 )
+if hexlify_count != 1:
+    raise SystemExit("Could not find the converted Waf task-signature hexlify statement.")
 task_path.write_text(task)
 
 # Exercise the same text/bytes boundary used by Waf's hash functions.
