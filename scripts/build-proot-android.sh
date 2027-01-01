@@ -292,6 +292,37 @@ assert binascii.hexlify(b"\x00\xff") == b"00ff"
 assert binascii.unhexlify(b"00ff") == b"\x00\xff"
 PY
 
+
+# Waf 1.5.19 ships a Python-2-era subprocess clone (pproc.py). Its custom
+# pipe communication passes str objects to os.write() under Python 3.11,
+# producing "a bytes-like object is required, not 'str'" for every compiler
+# probe. Use Python 3's maintained subprocess implementation instead; it
+# preserves the Popen/PIPE/STDOUT API consumed by Waf.
+python3 - "$TALLOC_DIR/third_party/waf/wafadmin/pproc.py" <<'PY'
+from pathlib import Path
+import subprocess
+import sys
+
+path = Path(sys.argv[1])
+path.write_text(
+    '"""Python 3 subprocess compatibility shim for legacy Waf."""\n'
+    'from subprocess import *  # noqa: F401,F403 - preserve Waf pproc API\n'
+)
+
+# Exercise both output capture and stdin handling before starting configure.
+proc = subprocess.Popen(
+    [sys.executable, "-c", "import sys; data=sys.stdin.buffer.read(); "
+     "sys.stdout.buffer.write(data + b'|ok')"],
+    stdin=subprocess.PIPE,
+    stdout=subprocess.PIPE,
+    stderr=subprocess.PIPE,
+)
+out, err = proc.communicate(input=b"waf-probe")
+if proc.returncode != 0 or out != b"waf-probe|ok" or err:
+    raise SystemExit("Python 3 subprocess compatibility self-test failed.")
+print("Replaced legacy Waf pproc with Python 3 subprocess; pipe self-test passed.")
+PY
+
 ./make-talloc-static.sh
 ./make-proot-for-apk.sh
 
