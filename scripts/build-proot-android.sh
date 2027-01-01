@@ -266,17 +266,6 @@ for old, new in (
     if task.count(old) != 1:
         raise SystemExit("Could not find the exact Task.py hash update site: %r" % old)
     task = task.replace(old, new, 1)
-# Waf 1.5.19's post_run signature line is rewritten by 2to3 into a
-# binascii.hexlify(sig) call. Match the actual converted statement rather than
-# assuming one specific spelling of the binascii reference.
-task, hexlify_count = re.subn(
-    r"(?m)^([ \t]*)ssig = .*hexlify\(sig\)\s*$",
-    lambda match: match.group(1) + "ssig = __import__('binascii').hexlify(sig.encode('utf-8') if isinstance(sig, str) else sig).decode('ascii')",
-    task,
-    count=1,
-)
-if hexlify_count != 1:
-    raise SystemExit("Could not find the converted Waf task-signature hexlify statement.")
 task_path.write_text(task)
 
 # Exercise the same text/bytes boundary used by Waf's hash functions.
@@ -329,7 +318,7 @@ for root in roots:
             continue
         updated, count = pattern.subn(
             lambda match: (
-                "__import__('binascii').hexlify(" + match.group("receiver") + ")"
+                "__import__('binascii').hexlify((" + match.group("receiver") + ").encode('utf-8') if isinstance(" + match.group("receiver") + ", str) else " + match.group("receiver") + ").decode('ascii')"
                 if match.group("method") == "encode"
                 else "__import__('binascii').unhexlify(" + match.group("receiver") + ")"
             ),
