@@ -57,7 +57,7 @@ end = source.find(chr(10) + "    if bld.env.standalone_replace:", start)
 if end < 0:
     raise SystemExit("Could not find the boundary after the libreplace test subsystem.")
 block = source[start:end].rstrip(chr(10))
-if "test/os2_delete.c" not in block or "deps='replace')" not in block:
+if "test/os2_delete.c" not in block or not any(token in block for token in ("deps='replace',", "deps='replace')")):
     raise SystemExit("The located libreplace test subsystem does not match the expected source block.")
 if "if bld.env.standalone_replace:" in source[max(0, start - 80):start]:
     raise SystemExit("The libreplace test subsystem is already guarded.")
