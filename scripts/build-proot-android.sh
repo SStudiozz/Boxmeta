@@ -54,14 +54,14 @@ end = source.find(end_token, start)
 if end < 0:
     raise SystemExit("Could not find the end of the libreplace test subsystem.")
 end += len(end_token)
-if end < len(source) and source[end] == "\\n":
+if end < len(source) and source[end] == chr(10):
     end += 1
 block = source[start:end]
 if "test/os2_delete.c" not in block:
     raise SystemExit("The located libreplace test subsystem is not the expected source block.")
 if "if bld.env.standalone_replace:" in source[max(0, start - 80):start]:
     raise SystemExit("The libreplace test subsystem is already guarded.")
-guarded = "    if bld.env.standalone_replace:\\n" + "".join(
+guarded = "    if bld.env.standalone_replace:" + chr(10) + "".join(
     "    " + line if line.strip() else line
     for line in block.splitlines(keepends=True)
 )
