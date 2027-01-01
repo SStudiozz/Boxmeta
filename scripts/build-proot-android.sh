@@ -33,22 +33,40 @@ chmod +x ./*.sh
 ./get-talloc.sh
 ./get-proot.sh
 
-# Android hides telldir()/seekdir() unless the feature-test macro is visible
-# before any system header. The legacy Talloc test source does not define it,
-# and the builder's make-talloc-static.sh resets CFLAGS after our environment
-# setup. Fix the test translation unit directly, before Waf configures/builds.
-python3 - "$WORK_DIR/build/talloc-2.1.14/lib/replace/test/os2_delete.c" <<'PY'
+# The embedded libreplace Waf script declares its test subsystem even when
+# libreplace is only a dependency of Talloc. That test suite contains
+# os2_delete.c, which calls telldir()/seekdir(); Android exposes those APIs
+# only from API 23, while this PRoot runtime targets API 21. The tests are
+# not part of the production Talloc/PRoot libraries, so retain them only for
+# standalone libreplace builds (matching the existing test executable guard).
+python3 - "$WORK_DIR/build/talloc-2.1.14/lib/replace/wscript" <<'PY'
 from pathlib import Path
 import sys
 
 path = Path(sys.argv[1])
 source = path.read_text()
-define = "#define _GNU_SOURCE 1"
-if define not in source:
-    path.write_text(define + "\\n" + source)
-    print("Enabled GNU directory API declarations in Talloc os2_delete test.")
-else:
-    print("Talloc os2_delete already enables GNU directory APIs.")
+start_token = "    bld.SAMBA_SUBSYSTEM('replace-test',"
+end_token = "                      deps='replace')"
+start = source.find(start_token)
+if start < 0 or source.find(start_token, start + 1) >= 0:
+    raise SystemExit("Could not uniquely locate the libreplace test subsystem.")
+end = source.find(end_token, start)
+if end < 0:
+    raise SystemExit("Could not find the end of the libreplace test subsystem.")
+end += len(end_token)
+if end < len(source) and source[end] == "\\n":
+    end += 1
+block = source[start:end]
+if "test/os2_delete.c" not in block:
+    raise SystemExit("The located libreplace test subsystem is not the expected source block.")
+if "if bld.env.standalone_replace:" in source[max(0, start - 80):start]:
+    raise SystemExit("The libreplace test subsystem is already guarded.")
+guarded = "    if bld.env.standalone_replace:\\n" + "".join(
+    "    " + line if line.strip() else line
+    for line in block.splitlines(keepends=True)
+)
+path.write_text(source[:start] + guarded + source[end:])
+print("Kept libreplace tests for standalone builds; skipped them in embedded Android Talloc builds.")
 PY
 
 # talloc 2.1.14 bundles a Python-2-era Waf. Convert its syntax, then normalize
@@ -381,7 +399,7 @@ sysroot_flags = '''export CFLAGS="$DEF_CFLAGS"
 fi
 
 # The NDK target-prefixed Clang wrapper sets --target but omits --sysroot.
-export CFLAGS="${CFLAGS:+$CFLAGS }--sysroot=$TOOLCHAIN/sysroot -D_GNU_SOURCE"
+export CFLAGS="${CFLAGS:+$CFLAGS }--sysroot=$TOOLCHAIN/sysroot"
 '''
 if make_talloc.count(needle) != 1:
     raise SystemExit("Could not find the exact Talloc CFLAGS setup.")
