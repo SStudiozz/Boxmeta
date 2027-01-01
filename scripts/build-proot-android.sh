@@ -303,15 +303,15 @@ import sys
 
 path = Path(sys.argv[1])
 path.write_text(
-    '"""Text-compatible Python 3 subprocess shim for legacy Waf."""\\n'
-    'from subprocess import *  # noqa: F401,F403 - preserve Waf pproc API\\n'
-    'import subprocess as _subprocess\\n'
-    '\\n'
-    'class Popen(_subprocess.Popen):\\n'
-    '    def __init__(self, *args, **kwargs):\\n'
-    '        if "text" not in kwargs and "universal_newlines" not in kwargs:\\n'
-    '            kwargs["universal_newlines"] = True\\n'
-    '        super().__init__(*args, **kwargs)\\n'
+    '"""Text-compatible Python 3 subprocess shim for legacy Waf."""\n'
+    'from subprocess import *  # noqa: F401,F403 - preserve Waf pproc API\n'
+    'import subprocess as _subprocess\n'
+    '\n'
+    'class Popen(_subprocess.Popen):\n'
+    '    def __init__(self, *args, **kwargs):\n'
+    '        if "text" not in kwargs and "universal_newlines" not in kwargs:\n'
+    '            kwargs["universal_newlines"] = True\n'
+    '        super().__init__(*args, **kwargs)\n'
 )
 
 # Import and exercise the exact shim Waf will load.
