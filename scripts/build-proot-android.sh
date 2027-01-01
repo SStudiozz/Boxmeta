@@ -266,6 +266,17 @@ for old, new in (
     if task.count(old) != 1:
         raise SystemExit("Could not find the exact Task.py hash update site: %r" % old)
     task = task.replace(old, new, 1)
+# Waf 1.5.19 also hexlifies the task signature directly in post_run().
+# Under Python 3, sig is str, while binascii.hexlify requires bytes. Preserve
+# the Python 2 behavior by encoding before hexlify and decoding its hex output.
+hexlify_needle = "ssig = __import__('binascii').hexlify(sig)"
+if task.count(hexlify_needle) != 1:
+    raise SystemExit("Could not find the exact Waf task-signature hexlify call.")
+task = task.replace(
+    hexlify_needle,
+    "ssig = __import__('binascii').hexlify(sig.encode('utf-8') if isinstance(sig, str) else sig).decode('ascii')",
+    1,
+)
 task_path.write_text(task)
 
 # Exercise the same text/bytes boundary used by Waf's hash functions.
