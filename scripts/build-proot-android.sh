@@ -45,6 +45,32 @@ mapfile -d '' LEGACY_PY_FILES < <(
 )
 python3 -m lib2to3 -x import -w -n "$TALLOC_DIR/buildtools/bin/waf" "${LEGACY_PY_FILES[@]}"
 
+# Some extensionless Samba wscript files retain Python-2 dictionary iterators
+# after lib2to3 conversion. Normalize these remaining calls explicitly.
+python3 - "$TALLOC_DIR" <<'PY'
+from pathlib import Path
+import sys
+
+root = Path(sys.argv[1])
+changed = []
+for path in root.rglob("*"):
+    if not path.is_file() or not (path.suffix == ".py" or path.name == "wscript" or path.name.startswith("wscript_")):
+        continue
+    try:
+        source = path.read_text()
+    except (UnicodeDecodeError, OSError):
+        continue
+    updated = source.replace(".iteritems()", ".items()")
+    updated = updated.replace(".iterkeys()", ".keys()")
+    updated = updated.replace(".itervalues()", ".values()")
+    if updated != source:
+        path.write_text(updated)
+        changed.append(str(path))
+if not changed:
+    raise SystemExit("Expected Python-2 dictionary iterator calls were not found; refusing an unverified compatibility patch.")
+print("Normalized legacy dictionary iterators in", len(changed), "files:", *changed, sep="\\n  ")
+PY
+
 # Preserve the original Python traceback for failures inside Waf task execution.
 # Utils.ex_stack() intentionally hides the traceback unless Waf runs with -vv;
 # configure invokes Waf without that flag, leaving only the generic TypeError.
