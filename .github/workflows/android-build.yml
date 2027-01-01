@@ -49,11 +49,14 @@ jobs:
         env:
           ANDROID_HOME: /usr/local/lib/android/sdk
           ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
+        shell: bash
         run: |
+          set -Eeuo pipefail
+          set -x
           SDKMANAGER="$(find "$ANDROID_HOME/cmdline-tools" -type f -name sdkmanager | sort -V | tail -n 1)"
           test -x "$SDKMANAGER"
           yes | "$SDKMANAGER" --licenses
-          "$SDKMANAGER" "platforms;android-36" "platforms;android-37.2" "build-tools;36.0.0" "ndk;27.2.12479018" "ndk;28.2.13676358" "cmake;3.22.1"
+          "$SDKMANAGER" "platforms;android-36" "platforms;android-37.2" "build-tools;36.0.0" "ndk;27.2.12479018" "ndk;28.2.13676358" "cmake;3.22.1" 2>&1 | tee "$RUNNER_TEMP/01-install-android-sdk.log"
 
       - name: Set up Python 3.12 for ExecuTorch
         uses: actions/setup-python@v5
@@ -61,12 +64,19 @@ jobs:
           python-version: "3.12"
 
       - name: Verify the pinned CCE package and Box adapter
+        shell: bash
         run: |
-          python -m pip install --disable-pip-version-check "context-compression-engine==1.0.0"
-          python scripts/test_box_cce.py
+          set -Eeuo pipefail
+          set -x
+          python -m pip install --disable-pip-version-check "context-compression-engine==1.0.0" 2>&1 | tee "$RUNNER_TEMP/02-install-cce.log"
+          python scripts/test_box_cce.py 2>&1 | tee "$RUNNER_TEMP/03-test-cce-adapter.log"
 
       - name: Build MobileMoE ExecuTorch 1.6.0 ARM64 JNI runtime
-        run: bash scripts/build-mobilemoe-android.sh
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          set -x
+          bash scripts/build-mobilemoe-android.sh 2>&1 | tee "$RUNNER_TEMP/04-build-mobilemoe.log"
 
       # PRoot's pinned talloc 2.1.14 Waf script imports Python's removed imp module.
       # Keep ExecuTorch on 3.12 above, then select 3.11 only for this legacy build.
@@ -79,15 +89,23 @@ jobs:
         env:
           ANDROID_NDK_HOME: /usr/local/lib/android/sdk/ndk/28.2.13676358
           ANDROID_NDK_ROOT: /usr/local/lib/android/sdk/ndk/28.2.13676358
-        run: bash scripts/build-proot-android.sh
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          set -x
+          bash scripts/build-proot-android.sh 2>&1 | tee "$RUNNER_TEMP/05-build-proot.log"
 
       - name: Verify native runtimes and submodules
+        shell: bash
         run: |
+          set -Eeuo pipefail
+          set -x
           test -f Android/src/llama.cpp/CMakeLists.txt
           test -f Android/src/stable-diffusion.cpp/CMakeLists.txt
           test -s Android/src/app/src/main/jniLibs/arm64-v8a/libmobilemoe.so
           test -s Android/src/app/src/main/jniLibs/arm64-v8a/libproot-userland.so
           test -s Android/src/app/src/main/jniLibs/arm64-v8a/libproot-loader.so
+          find Android/src/app/src/main/jniLibs -maxdepth 3 -type f -printf '%p (%s bytes)\n' | sort
 
       - name: Assemble debug APK
         working-directory: Android/src
@@ -96,9 +114,12 @@ jobs:
           ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
           ANDROID_NDK_HOME: /usr/local/lib/android/sdk/ndk/28.2.13676358
           ANDROID_NDK_ROOT: /usr/local/lib/android/sdk/ndk/28.2.13676358
+        shell: bash
         run: |
+          set -Eeuo pipefail
+          set -x
           chmod +x ./gradlew
-          ./gradlew --no-daemon --stacktrace :app:testDebugUnitTest :app:assembleDebug
+          ./gradlew --no-daemon --stacktrace --info :app:testDebugUnitTest :app:assembleDebug 2>&1 | tee "$RUNNER_TEMP/06-gradle-build.log"
 
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
@@ -107,3 +128,97 @@ jobs:
           path: Android/src/app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
           retention-days: 7
+
+      - name: Collect complete failure diagnostics
+        if: ${{ failure() }}
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          OUT="$RUNNER_TEMP/boxmeta-failure-diagnostics"
+          mkdir -p "$OUT/step-logs" "$OUT/raw-logs" "$OUT/metadata"
+          cp -v "$RUNNER_TEMP"/*.log "$OUT/step-logs/" 2>/dev/null || true
+
+          {
+            echo "run_id=$GITHUB_RUN_ID"
+            echo "run_attempt=$GITHUB_RUN_ATTEMPT"
+            echo "repository=$GITHUB_REPOSITORY"
+            echo "ref=$GITHUB_REF"
+            echo "sha=$GITHUB_SHA"
+            echo "actor=$GITHUB_ACTOR"
+            echo "runner_os=$RUNNER_OS"
+            echo "runner_arch=$RUNNER_ARCH"
+            echo
+            echo "=== git status ==="
+            git status --short --branch
+            echo
+            echo "=== git submodules ==="
+            git submodule status --recursive || true
+            echo
+            echo "=== git diff stat ==="
+            git diff --stat || true
+            echo
+            echo "=== host ==="
+            uname -a
+            cat /etc/os-release || true
+            echo
+            echo "=== disk ==="
+            df -h
+            echo
+            echo "=== memory ==="
+            free -h || true
+            echo
+            echo "=== limits ==="
+            ulimit -a || true
+            echo
+            echo "=== tool versions ==="
+            java -version 2>&1 || true
+            python --version 2>&1 || true
+            python3 --version 2>&1 || true
+            cmake --version 2>&1 || true
+            ninja --version 2>&1 || true
+            echo
+            echo "=== Android SDK packages ==="
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --list_installed 2>&1 || true
+            echo
+            echo "=== NDK toolchain ==="
+            for ndk in "$ANDROID_HOME"/ndk/*; do
+              [ -d "$ndk" ] || continue
+              echo "--- $ndk ---"
+              cat "$ndk/source.properties" 2>/dev/null || true
+              clang="$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin/clang"
+              [ -x "$clang" ] && "$clang" --version || true
+            done
+          } > "$OUT/metadata/runner-and-build-environment.txt" 2>&1
+
+          {
+            echo "=== diagnostic file inventory ==="
+            find "$GITHUB_WORKSPACE" "$RUNNER_TEMP" -type f \
+              \( -name '*.log' -o -name 'config.log' -o -name 'CMakeCache.txt' \
+                 -o -name 'compile_commands.json' -o -name '*.trace' \
+                 -o -name '*.err' -o -name '*.out' \) \
+              -not -path '*/boxmeta-failure-diagnostics/*' -print 2>/dev/null | sort
+          } > "$OUT/metadata/log-file-inventory.txt"
+
+          # Preserve every relevant text log generated by configure, Waf,
+          # CMake, Gradle, compilers and the build scripts, retaining paths.
+          while IFS= read -r -d '' file; do
+            cp --parents "$file" "$OUT/raw-logs/"
+          done < <(
+            find "$GITHUB_WORKSPACE" "$RUNNER_TEMP" -type f \
+              \( -name '*.log' -o -name 'config.log' -o -name 'CMakeCache.txt' \
+                 -o -name 'compile_commands.json' -o -name '*.trace' \
+                 -o -name '*.err' -o -name '*.out' \) \
+              -not -path '*/boxmeta-failure-diagnostics/*' -print0 2>/dev/null
+          )
+
+          echo "Diagnostics collected at: $OUT"
+          du -ah "$OUT" | sort -h | tail -n 80
+
+      - name: Upload complete failure diagnostics
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: boxmeta-failure-diagnostics-run-${{ github.run_id }}-attempt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/boxmeta-failure-diagnostics/
+          if-no-files-found: warn
+          retention-days: 14
