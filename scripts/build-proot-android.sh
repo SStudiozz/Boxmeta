@@ -173,12 +173,12 @@ pproc_path.write_text(pproc)
 # "Unexpected error running" compiler-probe failure.
 samba_conftests = samba_conftests_path.read_text()
 samba_conftests, count = re.subn(
-    r"(?m)^([ \t]*)out = Utils\.cmd_output\(cmd\)\.split\('\n'\)$",
+    r"(?m)^([ \t]*)out = Utils\.cmd_output\(cmd\)\.split\('\\n'\)$",
     lambda m: (
         m.group(1) + "output = Utils.cmd_output(cmd)\n" +
         m.group(1) + "if isinstance(output, bytes):\n" +
         m.group(1) + "    output = output.decode('utf-8', errors='replace')\n" +
-        m.group(1) + "out = output.split('\n')"
+        m.group(1) + "out = output.split('\\n')"
     ),
     samba_conftests,
     count=1,
