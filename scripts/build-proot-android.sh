@@ -54,7 +54,7 @@ import re
 import sys
 
 root = Path(sys.argv[1])
-pattern = re.compile(r"\\btime\\.clock\\s*\\(\\s*\\)")
+pattern = re.compile(r"\btime\.clock\s*\(\s*\)")
 changed = []
 for path in root.rglob("*"):
     if not path.is_file() or not (path.suffix == ".py" or path.name == "wscript" or path.name.startswith("wscript_")):
