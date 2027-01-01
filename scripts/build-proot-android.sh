@@ -45,6 +45,37 @@ mapfile -d '' LEGACY_PY_FILES < <(
 )
 python3 -m lib2to3 -x import -w -n "$TALLOC_DIR/buildtools/bin/waf" "${LEGACY_PY_FILES[@]}"
 
+# Python 3.8 removed time.clock(). On Unix, Python 2's implementation
+# measured process CPU time, so time.process_time() is the compatible API.
+# Talloc 2.1.14 still uses this in its legacy Samba Waf build helpers.
+python3 - "$TALLOC_DIR" <<'PY'
+from pathlib import Path
+import re
+import sys
+
+root = Path(sys.argv[1])
+pattern = re.compile(r"\\btime\\.clock\\s*\\(\\s*\\)")
+changed = []
+for path in root.rglob("*"):
+    if not path.is_file() or not (path.suffix == ".py" or path.name == "wscript" or path.name.startswith("wscript_")):
+        continue
+    try:
+        source = path.read_text()
+    except (UnicodeDecodeError, OSError):
+        continue
+    updated, count = pattern.subn("time.process_time()", source)
+    if count:
+        path.write_text(updated)
+        changed.append((str(path), count))
+
+total = sum(count for _, count in changed)
+if total < 1:
+    raise SystemExit("Expected Python-2 time.clock() calls were not found; refusing an unverified compatibility patch.")
+for filename, count in changed:
+    print("Replaced removed time.clock() API:", filename, "count=", count)
+print("Total time.clock() replacements:", total)
+PY
+
 # Some extensionless Samba wscript files retain Python-2 dictionary iterators
 # after lib2to3 conversion. Normalize these remaining calls explicitly.
 python3 - "$TALLOC_DIR" <<'PY'
