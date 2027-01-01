@@ -207,13 +207,13 @@ handler = handlers[0]
 handler.type = ast.Name(id="Exception", ctx=ast.Load())
 handler.name = "_boxmeta_exc"
 diagnostic = ast.parse(
-    "import traceback as _boxmeta_traceback\\n"
-    "print('BOXMETA_CHECK_STANDARD_LIBPATH_EXCEPTION: %r' % (_boxmeta_exc,), flush=True)\\n"
-    "_boxmeta_traceback.print_exc()"
+    """import traceback as _boxmeta_traceback
+print('BOXMETA_CHECK_STANDARD_LIBPATH_EXCEPTION: %r' % (_boxmeta_exc,), flush=True)
+_boxmeta_traceback.print_exc()"""
 ).body
 handler.body[0:0] = diagnostic
 ast.fix_missing_locations(tree)
-path.write_text(ast.unparse(tree) + "\\n")
+path.write_text(ast.unparse(tree) + "\n")
 PYDIAG
 
 
