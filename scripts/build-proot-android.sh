@@ -156,12 +156,12 @@ if guard_count != 1:
 options_path.write_text(options)
 PY
 
-python3 - "$TALLOC_DIR/third_party/waf/wafadmin/Tools/ccroot.py" "$TALLOC_DIR/buildtools/wafsamba/samba_conftests.py" "$WORK_DIR/make-talloc-static.sh" <<'PY'
+python3 - "$TALLOC_DIR/third_party/waf/wafadmin/Tools/ccroot.py" "$TALLOC_DIR/third_party/waf/wafadmin/Utils.py" "$TALLOC_DIR/third_party/waf/wafadmin/Task.py" "$TALLOC_DIR/buildtools/wafsamba/samba_conftests.py" "$WORK_DIR/make-talloc-static.sh" <<'PY'
 from pathlib import Path
 import re
 import sys
 
-ccroot_path, samba_conftests_path, make_talloc_path = map(Path, sys.argv[1:])
+ccroot_path, utils_path, task_path, samba_conftests_path, make_talloc_path = map(Path, sys.argv[1:])
 ccroot = ccroot_path.read_text()
 
 # Waf 1.5.19's compiler-version probe writes a Python 2 text string to stdin.
@@ -207,6 +207,40 @@ ccroot = ccroot.replace(
     "out = out.decode('utf-8', errors='replace') if isinstance(out, bytes) else str(out)",
 )
 ccroot_path.write_text(ccroot)
+
+# Python 2 treated text strings as byte strings. Python 3's hashlib rejects
+# str in update(). Waf 1.5.19 still hashes environment lists and task IDs
+# directly as text, which makes every configure compile task fail before the
+# compiler result can be trusted.
+utils = utils_path.read_text()
+old_hash_list = "m.update(str(lst))"
+if utils.count(old_hash_list) != 1:
+    raise SystemExit("Could not find the exact legacy Waf h_list text hash.")
+utils = utils.replace(old_hash_list, "m.update(str(lst).encode('utf-8'))", 1)
+utils_path.write_text(utils)
+
+task = task_path.read_text()
+helper = """\ndef _waf_hash_update(digest, value):\n\tif isinstance(value, str):\n\t\tvalue = value.encode('utf-8')\n\tdigest.update(value)\n\n"""
+import_needle = "from Utils import md5"
+if task.count(import_needle) != 1:
+    raise SystemExit("Could not find the exact Task.py md5 import.")
+task = task.replace(import_needle, import_needle + helper, 1)
+for old, new in (
+    ("up = m.update", "up = lambda value: _waf_hash_update(m, value)"),
+    ("up = self.m.update", "up = lambda value: _waf_hash_update(self.m, value)"),
+):
+    if task.count(old) != 1:
+        raise SystemExit("Could not find the exact Task.py hash update site: %r" % old)
+    task = task.replace(old, new, 1)
+task_path.write_text(task)
+
+# Exercise the same text/bytes boundary used by Waf's hash functions.
+import hashlib
+probe = hashlib.md5()
+_waf_probe = lambda value: probe.update(value.encode('utf-8') if isinstance(value, str) else value)
+_waf_probe("legacy-waf-text")
+_waf_probe(b"binary-digest")
+assert len(probe.digest()) == 16
 
 make_talloc = make_talloc_path.read_text()
 needle = '''export CFLAGS="$DEF_CFLAGS"
