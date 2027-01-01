@@ -232,6 +232,67 @@ if make_talloc.count(needle) != 1:
 make_talloc_path.write_text(make_talloc.replace(needle, sysroot_flags, 1))
 PY
 
+
+# Python 2 exposed the "hex" codec through str.encode()/bytes.decode().
+# Python 3 deliberately rejects it for text operations. The bundled Waf
+# subprocess helper still uses that Python-2 API, which causes compiler
+# probes to fail before Clang's result is inspected. Rewrite every such call
+# in the converted legacy tree to the equivalent binascii operation.
+python3 - "$TALLOC_DIR/third_party/waf" "$TALLOC_DIR/buildtools" <<'PY'
+from pathlib import Path
+import re
+import sys
+
+roots = [Path(value) for value in sys.argv[1:]]
+# Match the simple receiver forms used by this legacy Waf tree, including
+# dotted attributes and indexed byte buffers.
+pattern = re.compile(
+    r"(?P<receiver>[A-Za-z_][A-Za-z0-9_]*(?:\\.[A-Za-z_][A-Za-z0-9_]*|\\[[^\\]\\n]+\\])*)"
+    r"\\.(?P<method>encode|decode)\\(\\s*(?P<quote>['\\"])hex(?P=quote)\\s*\\)"
+)
+changed = []
+for root in roots:
+    for path in root.rglob("*"):
+        if not path.is_file() or not (path.suffix == ".py" or path.name == "wscript" or path.name.startswith("wscript_")):
+            continue
+        try:
+            source = path.read_text()
+        except (UnicodeDecodeError, OSError):
+            continue
+        updated, count = pattern.subn(
+            lambda match: (
+                "__import__('binascii').hexlify(" + match.group("receiver") + ")"
+                if match.group("method") == "encode"
+                else "__import__('binascii').unhexlify(" + match.group("receiver") + ")"
+            ),
+            source,
+        )
+        if count:
+            path.write_text(updated)
+            changed.append((str(path), count))
+
+if not changed:
+    raise SystemExit("No legacy Python-2 hex codec calls were found; refusing to continue with an unverified compatibility patch.")
+for path, count in changed:
+    print("Patched Python-2 hex codec calls:", path, "count=", count)
+
+# The 2to3 output also loses the percent operator on this diagnostic-only
+# Samba line. Repair it so the warning cannot conceal future failures.
+samba_path = roots[1] / "wafsamba" / "samba_utils.py"
+samba = samba_path.read_text()
+bad = 'Logs.error("Unknown exit reason %d for command: %s" (status, cmd))'
+good = 'Logs.error("Unknown exit reason %d for command: %s" % (status, cmd))'
+if bad in samba:
+    samba_path.write_text(samba.replace(bad, good, 1))
+elif good not in samba:
+    raise SystemExit("Could not validate the converted samba_utils.py error-formatting line.")
+
+# Exercise the same byte conversions used by the rewritten Waf calls.
+import binascii
+assert binascii.hexlify(b"\\x00\\xff") == b"00ff"
+assert binascii.unhexlify(b"00ff") == b"\\x00\\xff"
+PY
+
 ./make-talloc-static.sh
 ./make-proot-for-apk.sh
 
