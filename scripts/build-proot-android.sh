@@ -43,6 +43,24 @@ mapfile -d '' LEGACY_PY_FILES < <(
 )
 python3 -m lib2to3 -x import -w -n "$TALLOC_DIR/buildtools/bin/waf" "${LEGACY_PY_FILES[@]}"
 
+# Preserve the original Python traceback for failures inside Waf task execution.
+# Utils.ex_stack() intentionally hides the traceback unless Waf runs with -vv;
+# configure invokes Waf without that flag, leaving only the generic TypeError.
+python3 - "$TALLOC_DIR/third_party/waf/wafadmin/Runner.py" <<'PY'
+from pathlib import Path
+import sys
+
+path = Path(sys.argv[1])
+source = path.read_text()
+needle = "tsk.err_msg = Utils.ex_stack()"
+count = source.count(needle)
+if count < 1:
+    raise SystemExit("Could not find the Waf Runner task-exception capture point.")
+source = source.replace(needle, "tsk.err_msg = traceback.format_exc()")
+path.write_text(source)
+print("Enabled original task traceback capture at", count, "Waf exception sites.")
+PY
+
 python3 - "$TALLOC_DIR/third_party/waf/wafadmin/Build.py" <<'PY'
 from pathlib import Path
 import sys
