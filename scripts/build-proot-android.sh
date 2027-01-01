@@ -247,8 +247,7 @@ roots = [Path(value) for value in sys.argv[1:]]
 # Match the simple receiver forms used by this legacy Waf tree, including
 # dotted attributes and indexed byte buffers.
 pattern = re.compile(
-    r"(?P<receiver>[A-Za-z_][A-Za-z0-9_]*(?:\\.[A-Za-z_][A-Za-z0-9_]*|\\[[^\\]\\n]+\\])*)"
-    r"\\.(?P<method>encode|decode)\\(\\s*(?P<quote>['\\"])hex(?P=quote)\\s*\\)"
+    r"(?P<receiver>[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)\.(?P<method>encode|decode)\(\s*(?P<quote>['\"])hex(?P=quote)\s*\)"
 )
 changed = []
 for root in roots:
@@ -289,8 +288,8 @@ elif good not in samba:
 
 # Exercise the same byte conversions used by the rewritten Waf calls.
 import binascii
-assert binascii.hexlify(b"\\x00\\xff") == b"00ff"
-assert binascii.unhexlify(b"00ff") == b"\\x00\\xff"
+assert binascii.hexlify(b"\x00\xff") == b"00ff"
+assert binascii.unhexlify(b"00ff") == b"\x00\xff"
 PY
 
 ./make-talloc-static.sh
