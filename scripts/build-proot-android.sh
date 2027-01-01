@@ -270,7 +270,7 @@ for old, new in (
 # binascii.hexlify(sig) call. Match the actual converted statement rather than
 # assuming one specific spelling of the binascii reference.
 task, hexlify_count = re.subn(
-    r"(?m)^([ \\t]*)ssig = .*hexlify\\(sig\\)\\s*$",
+    r"(?m)^([ \t]*)ssig = .*hexlify\(sig\)\s*$",
     lambda match: match.group(1) + "ssig = __import__('binascii').hexlify(sig.encode('utf-8') if isinstance(sig, str) else sig).decode('ascii')",
     task,
     count=1,
