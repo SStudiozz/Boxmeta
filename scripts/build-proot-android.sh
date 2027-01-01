@@ -137,6 +137,29 @@ if guard_count != 1:
 options_path.write_text(options)
 PY
 
+# Waf 1.x reuses .conf_check_0 by deleting it before checking the current
+# working directory. Nested compiler checks can be running from that directory,
+# so this can delete the active cwd and make os.path.abspath('.') fail.
+# Keep existing check directories and let the allocator advance to the next
+# unused .conf_check_N path instead.
+python3 - "$TALLOC_DIR/third_party/waf/wafadmin/Tools/config_c.py" <<'PY'
+from pathlib import Path
+import re
+import sys
+
+path = Path(sys.argv[1])
+source = path.read_text()
+source, count = re.subn(
+    r"(?m)^([ \\t]*)# if the folder already exists, remove it\\n\\1try:\\n\\1[ \\t]+shutil\\.rmtree\\(dir\\)\\n\\1except OSError:\\n\\1[ \\t]+pass\\n",
+    lambda m: m.group(1) + "# Do not delete a directory that may be the cwd of a nested configuration check.\\n",
+    source,
+    count=1,
+)
+if count != 1:
+    raise SystemExit("Could not patch the Waf configuration-check directory allocator.")
+path.write_text(source)
+PY
+
 python3 - "$TALLOC_DIR/third_party/waf/wafadmin/Tools/ccroot.py" "$TALLOC_DIR/third_party/waf/wafadmin/pproc.py" "$TALLOC_DIR/buildtools/wafsamba/samba_conftests.py" "$WORK_DIR/make-talloc-static.sh" <<'PY'
 from pathlib import Path
 import re
