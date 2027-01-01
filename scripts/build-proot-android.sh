@@ -218,14 +218,15 @@ ccroot = ccroot.replace(
 ccroot_path.write_text(ccroot)
 
 make_talloc = make_talloc_path.read_text()
-needle = 'export CFLAGS="$DEF_CFLAGS"\\nfi\\n'
-sysroot_flags = (
-    'export CFLAGS="$DEF_CFLAGS"\\n'
-    'fi\\n'
-    '\\n'
-    '# The NDK target-prefixed Clang wrapper sets --target but omits --sysroot.\\n'
-    'export CFLAGS="${CFLAGS:+$CFLAGS }--sysroot=$TOOLCHAIN/sysroot"\\n'
-)
+needle = '''export CFLAGS="$DEF_CFLAGS"
+fi
+'''
+sysroot_flags = '''export CFLAGS="$DEF_CFLAGS"
+fi
+
+# The NDK target-prefixed Clang wrapper sets --target but omits --sysroot.
+export CFLAGS="${CFLAGS:+$CFLAGS }--sysroot=$TOOLCHAIN/sysroot"
+'''
 if make_talloc.count(needle) != 1:
     raise SystemExit("Could not find the exact Talloc CFLAGS setup.")
 make_talloc_path.write_text(make_talloc.replace(needle, sysroot_flags, 1))
