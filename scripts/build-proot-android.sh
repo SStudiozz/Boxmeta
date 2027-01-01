@@ -215,105 +215,23 @@ ccroot = ccroot.replace(
     decode_needle,
     "out = out.decode('utf-8', errors='replace') if isinstance(out, bytes) else str(out)",
 )
-ccroot, count = re.subn(
-    r"(?m)^([ \t]*)cmd = cc \+ \['-dM', '-E', '-'\]$",
-    lambda m: m.group(0) + "\n" + m.group(1) + "print('BOXMETA_WAF_CC_PROBE_ARGV=%r' % (cmd,), flush=True)",
-    ccroot,
-    count=1,
-)
-if count != 1:
-    raise SystemExit("Could not instrument the exact Waf compiler-probe command.")
 ccroot_path.write_text(ccroot)
 
 make_talloc = make_talloc_path.read_text()
-needle = "set-arch $ARCH\n"
-diagnostic = r'''set-arch $ARCH
-echo "BOXMETA_NDK_CC=$CC"
-echo "BOXMETA_NDK_TOOLCHAIN=$TOOLCHAIN"
-echo "BOXMETA_COMPILER_ENV_BEGIN"
-env | grep -E '^(CC|CFLAGS|CPPFLAGS|CCC_OVERRIDE_OPTIONS|CLANG_CONFIG_FILE|CLANG_CONFIG_FILE_SYSTEM_DIR|CLANG_CONFIG_FILE_USER_DIR)=' || true
-echo "BOXMETA_COMPILER_ENV_END"
-file "$CC" || true
-echo "BOXMETA_COMPILER_WRAPPER_BEGIN"
-sed -n '1,16p' "$CC" 2>/dev/null || true
-echo "BOXMETA_COMPILER_WRAPPER_END"
-echo "BOXMETA_DIRECT_CC_PROBE_BEGIN"
-"$CC" -dM -E - </dev/null >/dev/null
-echo "BOXMETA_DIRECT_CC_PROBE_PASSED"
-# Trace the actual compiler argv, exit status, stdout, and stderr. Waf captures
-# subprocess output, so persist it to a file and print it if configuration fails.
-export BOXMETA_REAL_CC="$CC"
-export BOXMETA_CC_TRACE_LOG="$WORK_DIR/compiler-probe.log"
-: > "$BOXMETA_CC_TRACE_LOG"
-cat > "$WORK_DIR/cc-argv-trace" <<'CC_TRACE'
-#!/usr/bin/env bash
-set +e
-{
-  printf 'BOXMETA_ACTUAL_CLANG_ARGV_BEGIN'
-  printf ' <%q>' "$@"
-  printf '\\n'
-} >> "$BOXMETA_CC_TRACE_LOG"
-"$BOXMETA_REAL_CC" "$@" > "$WORK_DIR/compiler-probe.stdout" 2> "$WORK_DIR/compiler-probe.stderr"
-status=$?
-{
-  printf 'BOXMETA_ACTUAL_CLANG_EXIT=%s\\n' "$status"
-  printf '%s\\n' '--- compiler stderr ---'
-  cat "$WORK_DIR/compiler-probe.stderr"
-  printf '%s\\n' '--- compiler stdout ---'
-  cat "$WORK_DIR/compiler-probe.stdout"
-  printf '%s\\n' '--- end compiler probe ---'
-} >> "$BOXMETA_CC_TRACE_LOG"
-cat "$WORK_DIR/compiler-probe.stdout"
-cat "$WORK_DIR/compiler-probe.stderr" >&2
-exit "$status"
-CC_TRACE
-chmod +x "$WORK_DIR/cc-argv-trace"
-export CC="$WORK_DIR/cc-argv-trace"
-echo "BOXMETA_CC_TRACE_WRAPPER=$CC"
-'''
+needle = 'export CFLAGS="$DEF_CFLAGS"\\nfi\\n'
+sysroot_flags = (
+    'export CFLAGS="$DEF_CFLAGS"\\n'
+    'fi\\n'
+    '\\n'
+    '# The NDK target-prefixed Clang wrapper sets --target but omits --sysroot.\\n'
+    'export CFLAGS="${CFLAGS:+$CFLAGS }--sysroot=$TOOLCHAIN/sysroot"\\n'
+)
 if make_talloc.count(needle) != 1:
-    raise SystemExit("Could not insert the direct compiler probe after set-arch.")
-make_talloc_path.write_text(make_talloc.replace(needle, diagnostic, 1))
+    raise SystemExit("Could not find the exact Talloc CFLAGS setup.")
+make_talloc_path.write_text(make_talloc.replace(needle, sysroot_flags, 1))
 PY
 
-# Do not rewrite Samba's exception handler: its source is transformed by
-# lib2to3, making exact-text instrumentation brittle. Keep Waf's native error
-# output and the compiler argv trace above for diagnosis.
-# Capture the Python caller stack for the malformed compiler invocation.
-# sitecustomize is auto-loaded by the Python interpreter used by legacy Waf.
-TRACE_PY_DIR="$WORK_DIR/trace-python"
-mkdir -p "$TRACE_PY_DIR"
-cat > "$TRACE_PY_DIR/sitecustomize.py" <<'PYTRACE'
-import subprocess
-import sys
-import traceback
-
-_original_popen = subprocess.Popen
-
-def _contains_flags(value):
-    if isinstance(value, str):
-        return value == "-flags"
-    if isinstance(value, (list, tuple)):
-        return any(_contains_flags(item) for item in value)
-    return False
-
-class _TracePopen(_original_popen):
-    def __init__(self, args, *pargs, **kwargs):
-        if _contains_flags(args):
-            print("BOXMETA_PYTHON_POPEN_FLAGS_ARGV=%r" % (args,), file=sys.stderr, flush=True)
-            traceback.print_stack(file=sys.stderr)
-        super().__init__(args, *pargs, **kwargs)
-
-subprocess.Popen = _TracePopen
-PYTRACE
-export PYTHONPATH="$TRACE_PY_DIR${PYTHONPATH:+:$PYTHONPATH}"
-export WORK_DIR
-if ! ./make-talloc-static.sh; then
-    echo "BOXMETA_COMPILER_PROBE_LOG_BEGIN"
-    cat "$WORK_DIR/compiler-probe.log" 2>/dev/null || true
-    echo "BOXMETA_COMPILER_PROBE_LOG_END"
-    exit 1
-fi
+./make-talloc-static.sh
 ./make-proot-for-apk.sh
 
 OUTPUT_DIR="$WORK_DIR/build/root-aarch64/root-apk/bin"
