@@ -222,10 +222,10 @@ utils = utils.replace(old_hash_list, "m.update(str(lst).encode('utf-8'))", 1)
 # Utils.exec_command, not ccroot.get_cc_version. Force that central task
 # subprocess boundary into text mode as well. It returns only the process
 # status, so decoding stdout/stderr here cannot break callers.
-exec_pattern = re.compile(r"(?m)^([ \\t]*)proc = pproc\\.Popen\\(s, \\*\\*kw\\)$")
+exec_pattern = re.compile(r"(?m)^([ \t]*)proc = pproc\.Popen\(s, \*\*kw\)$")
 utils, exec_count = exec_pattern.subn(
     lambda match: (
-        match.group(1) + "kw.setdefault('universal_newlines', True)\\n" +
+        match.group(1) + "kw.setdefault('universal_newlines', True)\n" +
         match.group(1) + "proc = pproc.Popen(s, **kw)"
     ),
     utils,
