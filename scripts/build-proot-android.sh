@@ -46,17 +46,19 @@ import sys
 path = Path(sys.argv[1])
 source = path.read_text()
 start_token = "    bld.SAMBA_SUBSYSTEM('replace-test',"
-end_token = "                      deps='replace')"
 start = source.find(start_token)
 if start < 0 or source.find(start_token, start + 1) >= 0:
     raise SystemExit("Could not uniquely locate the libreplace test subsystem.")
-end = source.find(end_token, start)
+
+# The pinned Samba/Talloc wscript has varied whitespace around the final
+# deps argument. Bound this subsystem by the following existing standalone
+# test-binary guard instead of matching a fragile exact indentation string.
+end = source.find("\\n    if bld.env.standalone_replace:", start)
 if end < 0:
-    raise SystemExit("Could not find the end of the libreplace test subsystem.")
-end += len(end_token)
-if end < len(source) and source[end] == chr(10):
-    end += 1
-block = source[start:end]
+    raise SystemExit("Could not find the boundary after the libreplace test subsystem.")
+block = source[start:end].rstrip("\\n")
+if "test/os2_delete.c" not in block or "deps='replace')" not in block:
+    raise SystemExit("The located libreplace test subsystem does not match the expected source block.")
 if "test/os2_delete.c" not in block:
     raise SystemExit("The located libreplace test subsystem is not the expected source block.")
 if "if bld.env.standalone_replace:" in source[max(0, start - 80):start]:
