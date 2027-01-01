@@ -351,6 +351,32 @@ assert binascii.unhexlify(b"00ff") == b"\x00\xff"
 PY
 
 
+# Talloc's CHECK_LARGEFILE uses execute=True, which attempts to run an
+# Android ARM64 test binary on the Linux x86-64 GitHub runner. That makes a
+# valid compile/link probe appear to fail. Check off_t at compile time instead:
+# a negative array bound fails compilation if the target's off_t is < 8 bytes.
+python3 - "$TALLOC_DIR/buildtools/wafsamba/samba_conftests.py" <<'PY'
+from pathlib import Path
+import sys
+
+path = Path(sys.argv[1])
+source = path.read_text()
+start = source.find("def CHECK_LARGEFILE(")
+end = source.find("\\n@conf", start)
+if start < 0 or end < 0:
+    raise SystemExit("Could not isolate the exact CHECK_LARGEFILE implementation.")
+block = source[start:end]
+old_test = "if (sizeof(off_t) < 8) return 1"
+new_test = "typedef char boxmeta_off_t_must_be_64bit[(sizeof(off_t) >= 8) ? 1 : -1];"
+if block.count(old_test) != 4 or block.count("execute=True") != 4:
+    raise SystemExit("CHECK_LARGEFILE no longer matches the four expected runtime probes; refusing an unverified patch.")
+block = block.replace(old_test, new_test)
+block = block.replace("execute=True", "execute=False")
+path.write_text(source[:start] + block + source[end:])
+print("Patched Talloc large-file detection to compile-time target validation.")
+PY
+
+
 ./make-talloc-static.sh
 ./make-proot-for-apk.sh
 
