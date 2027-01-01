@@ -53,14 +53,12 @@ if start < 0 or source.find(start_token, start + 1) >= 0:
 # The pinned Samba/Talloc wscript has varied whitespace around the final
 # deps argument. Bound this subsystem by the following existing standalone
 # test-binary guard instead of matching a fragile exact indentation string.
-end = source.find("\\n    if bld.env.standalone_replace:", start)
+end = source.find(chr(10) + "    if bld.env.standalone_replace:", start)
 if end < 0:
     raise SystemExit("Could not find the boundary after the libreplace test subsystem.")
-block = source[start:end].rstrip("\\n")
+block = source[start:end].rstrip(chr(10))
 if "test/os2_delete.c" not in block or "deps='replace')" not in block:
     raise SystemExit("The located libreplace test subsystem does not match the expected source block.")
-if "test/os2_delete.c" not in block:
-    raise SystemExit("The located libreplace test subsystem is not the expected source block.")
 if "if bld.env.standalone_replace:" in source[max(0, start - 80):start]:
     raise SystemExit("The libreplace test subsystem is already guarded.")
 guarded = "    if bld.env.standalone_replace:" + chr(10) + "".join(
