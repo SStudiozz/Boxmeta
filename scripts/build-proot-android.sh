@@ -366,11 +366,23 @@ end = source.find("\n@conf", start)
 if start < 0 or end < 0:
     raise SystemExit("Could not isolate the exact CHECK_LARGEFILE implementation.")
 block = source[start:end]
-old_test = "if (sizeof(off_t) < 8) return 1"
-new_test = "typedef char boxmeta_off_t_must_be_64bit[(sizeof(off_t) >= 8) ? 1 : -1];"
-if block.count(old_test) != 4 or block.count("execute=True") != 4:
-    raise SystemExit("CHECK_LARGEFILE no longer matches the four expected runtime probes; refusing an unverified patch.")
-block = block.replace(old_test, new_test)
+
+# Samba/Talloc revisions use either spelling for the same off_t check.
+old_tests = (
+    "if (sizeof(off_t) < 8) return 1",
+    "return !(sizeof(off_t) >= 8)",
+)
+counts = [block.count(test) for test in old_tests]
+total = sum(counts)
+if total != 4 or block.count("execute=True") != 4:
+    raise SystemExit(
+        "Unexpected CHECK_LARGEFILE layout: "
+        f"test_counts={counts}, execute_true={block.count('execute=True')}; refusing an unverified patch."
+    )
+
+new_test = "typedef char boxmeta_off_t_must_be_64bit[(sizeof(off_t) >= 8) ? 1 : -1]; return 0"
+for old_test in old_tests:
+    block = block.replace(old_test, new_test)
 block = block.replace("execute=True", "execute=False")
 path.write_text(source[:start] + block + source[end:])
 print("Patched Talloc large-file detection to compile-time target validation.")
