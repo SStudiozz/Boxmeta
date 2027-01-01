@@ -362,7 +362,7 @@ import sys
 path = Path(sys.argv[1])
 source = path.read_text()
 start = source.find("def CHECK_LARGEFILE(")
-end = source.find("\\n@conf", start)
+end = source.find("\n@conf", start)
 if start < 0 or end < 0:
     raise SystemExit("Could not isolate the exact CHECK_LARGEFILE implementation.")
 block = source[start:end]
