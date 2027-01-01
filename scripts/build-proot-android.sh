@@ -222,14 +222,17 @@ utils = utils.replace(old_hash_list, "m.update(str(lst).encode('utf-8'))", 1)
 # Utils.exec_command, not ccroot.get_cc_version. Force that central task
 # subprocess boundary into text mode as well. It returns only the process
 # status, so decoding stdout/stderr here cannot break callers.
-exec_needle = "proc = pproc.Popen(s, **kw)"
-if utils.count(exec_needle) != 1:
-    raise SystemExit("Could not find the exact Waf task subprocess boundary.")
-utils = utils.replace(
-    exec_needle,
-    "kw.setdefault('universal_newlines', True)\n\t\tproc = pproc.Popen(s, **kw)",
-    1,
+exec_pattern = re.compile(r"(?m)^([ \\t]*)proc = pproc\\.Popen\\(s, \\*\\*kw\\)$")
+utils, exec_count = exec_pattern.subn(
+    lambda match: (
+        match.group(1) + "kw.setdefault('universal_newlines', True)\\n" +
+        match.group(1) + "proc = pproc.Popen(s, **kw)"
+    ),
+    utils,
+    count=1,
 )
+if exec_count != 1:
+    raise SystemExit("Could not find the exact Waf task subprocess boundary.")
 utils_path.write_text(utils)
 
 task = task_path.read_text()
