@@ -52,11 +52,12 @@ jobs:
         shell: bash
         run: |
           set -Eeuo pipefail
+          exec > >(tee -a "$RUNNER_TEMP/01-install-android-sdk.log") 2>&1
           set -x
           SDKMANAGER="$(find "$ANDROID_HOME/cmdline-tools" -type f -name sdkmanager | sort -V | tail -n 1)"
           test -x "$SDKMANAGER"
-          yes | "$SDKMANAGER" --licenses
-          "$SDKMANAGER" "platforms;android-36" "platforms;android-37.2" "build-tools;36.0.0" "ndk;27.2.12479018" "ndk;28.2.13676358" "cmake;3.22.1" 2>&1 | tee "$RUNNER_TEMP/01-install-android-sdk.log"
+          "$SDKMANAGER" --licenses < <(yes)
+          "$SDKMANAGER" "platforms;android-36" "platforms;android-37.2" "build-tools;36.0.0" "ndk;27.2.12479018" "ndk;28.2.13676358" "cmake;3.22.1"
 
       - name: Set up Python 3.12 for ExecuTorch
         uses: actions/setup-python@v5
@@ -67,16 +68,18 @@ jobs:
         shell: bash
         run: |
           set -Eeuo pipefail
+          exec > >(tee -a "$RUNNER_TEMP/02-cce-and-adapter.log") 2>&1
           set -x
-          python -m pip install --disable-pip-version-check "context-compression-engine==1.0.0" 2>&1 | tee "$RUNNER_TEMP/02-install-cce.log"
-          python scripts/test_box_cce.py 2>&1 | tee "$RUNNER_TEMP/03-test-cce-adapter.log"
+          python -m pip install --disable-pip-version-check "context-compression-engine==1.0.0"
+          python scripts/test_box_cce.py
 
       - name: Build MobileMoE ExecuTorch 1.6.0 ARM64 JNI runtime
         shell: bash
         run: |
           set -Eeuo pipefail
+          exec > >(tee -a "$RUNNER_TEMP/04-build-mobilemoe.log") 2>&1
           set -x
-          bash scripts/build-mobilemoe-android.sh 2>&1 | tee "$RUNNER_TEMP/04-build-mobilemoe.log"
+          bash scripts/build-mobilemoe-android.sh
 
       # PRoot's pinned talloc 2.1.14 Waf script imports Python's removed imp module.
       # Keep ExecuTorch on 3.12 above, then select 3.11 only for this legacy build.
@@ -92,13 +95,15 @@ jobs:
         shell: bash
         run: |
           set -Eeuo pipefail
+          exec > >(tee -a "$RUNNER_TEMP/05-build-proot.log") 2>&1
           set -x
-          bash scripts/build-proot-android.sh 2>&1 | tee "$RUNNER_TEMP/05-build-proot.log"
+          bash scripts/build-proot-android.sh
 
       - name: Verify native runtimes and submodules
         shell: bash
         run: |
           set -Eeuo pipefail
+          exec > >(tee -a "$RUNNER_TEMP/06-verify-native-outputs.log") 2>&1
           set -x
           test -f Android/src/llama.cpp/CMakeLists.txt
           test -f Android/src/stable-diffusion.cpp/CMakeLists.txt
@@ -117,9 +122,10 @@ jobs:
         shell: bash
         run: |
           set -Eeuo pipefail
+          exec > >(tee -a "$RUNNER_TEMP/07-gradle-build.log") 2>&1
           set -x
           chmod +x ./gradlew
-          ./gradlew --no-daemon --stacktrace --info :app:testDebugUnitTest :app:assembleDebug 2>&1 | tee "$RUNNER_TEMP/06-gradle-build.log"
+          ./gradlew --no-daemon --stacktrace --info :app:testDebugUnitTest :app:assembleDebug
 
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
