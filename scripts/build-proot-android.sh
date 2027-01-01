@@ -186,9 +186,35 @@ if count != 1:
     raise SystemExit("Could not instrument the exact Waf compiler-probe command.")
 ccroot_path.write_text(ccroot)
 
-# Samba's CHECK_STANDARD_LIBPATH uses get_string() for subprocess output.
-# This source is not modified here; avoid a brittle exact-text assertion after
-# the legacy Python 2-to-3 refactor has rewritten the file.
+# Expose the real exception inside Samba's CHECK_STANDARD_LIBPATH instead of
+# hiding it behind the generic "Unexpected error running" message. Locate the
+# function and its bare handler structurally so lib2to3 formatting is irrelevant.
+python3 - "$TALLOC_DIR/buildtools/wafsamba/samba_conftests.py" <<'PYDIAG'
+import ast
+from pathlib import Path
+import sys
+
+path = Path(sys.argv[1])
+source = path.read_text()
+tree = ast.parse(source)
+function = next((n for n in tree.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name == "CHECK_STANDARD_LIBPATH"), None)
+if function is None:
+    raise SystemExit("CHECK_STANDARD_LIBPATH was not found in converted Samba source.")
+handlers = [n for n in ast.walk(function) if isinstance(n, ast.ExceptHandler) and n.type is None]
+if len(handlers) != 1:
+    raise SystemExit("Expected one bare exception handler in CHECK_STANDARD_LIBPATH; found %d." % len(handlers))
+handler = handlers[0]
+handler.type = ast.Name(id="Exception", ctx=ast.Load())
+handler.name = "_boxmeta_exc"
+diagnostic = ast.parse(
+    "import traceback as _boxmeta_traceback\\n"
+    "print('BOXMETA_CHECK_STANDARD_LIBPATH_EXCEPTION: %r' % (_boxmeta_exc,), flush=True)\\n"
+    "_boxmeta_traceback.print_exc()"
+).body
+handler.body[0:0] = diagnostic
+ast.fix_missing_locations(tree)
+path.write_text(ast.unparse(tree) + "\\n")
+PYDIAG
 
 
 make_talloc = make_talloc_path.read_text()
