@@ -39,7 +39,9 @@ TALLOC_DIR="$WORK_DIR/build/talloc-2.1.14"
 # Convert both Waf itself and talloc's legacy Samba build helpers. The latter
 # are Python-2-era too (for example, wafsamba.py contains 0755 literals).
 mapfile -d '' LEGACY_PY_FILES < <(
-    find "$TALLOC_DIR/third_party/waf" "$TALLOC_DIR/buildtools" -type f \( -name '*.py' -o -name 'wscript' -o -name 'wscript_*' \) -print0
+    # Include the Talloc source root as well: lib/replace/wscript and the
+    # top-level wscript are Python modules too, but are outside buildtools/.
+    find "$TALLOC_DIR" -type f \( -name '*.py' -o -name 'wscript' -o -name 'wscript_*' \) -print0
 )
 python3 -m lib2to3 -x import -w -n "$TALLOC_DIR/buildtools/bin/waf" "${LEGACY_PY_FILES[@]}"
 
