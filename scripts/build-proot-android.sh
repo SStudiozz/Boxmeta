@@ -217,6 +217,19 @@ old_hash_list = "m.update(str(lst))"
 if utils.count(old_hash_list) != 1:
     raise SystemExit("Could not find the exact legacy Waf h_list text hash.")
 utils = utils.replace(old_hash_list, "m.update(str(lst).encode('utf-8'))", 1)
+
+# The actual compiler tasks go through BuildContext.exec_command ->
+# Utils.exec_command, not ccroot.get_cc_version. Force that central task
+# subprocess boundary into text mode as well. It returns only the process
+# status, so decoding stdout/stderr here cannot break callers.
+exec_needle = "proc = pproc.Popen(s, **kw)"
+if utils.count(exec_needle) != 1:
+    raise SystemExit("Could not find the exact Waf task subprocess boundary.")
+utils = utils.replace(
+    exec_needle,
+    "kw.setdefault('universal_newlines', True)\\n\\t\\tproc = pproc.Popen(s, **kw)",
+    1,
+)
 utils_path.write_text(utils)
 
 task = task_path.read_text()
