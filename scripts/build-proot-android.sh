@@ -45,6 +45,23 @@ mapfile -d '' LEGACY_PY_FILES < <(
 )
 python3 -m lib2to3 -x import -w -n "$TALLOC_DIR/buildtools/bin/waf" "${LEGACY_PY_FILES[@]}"
 
+# lib2to3 rewrites the legacy "import cPickle" in Waf's Build module to
+# "import pickle", but samba_optimisation still accesses Build.cPickle.
+# Update that stale module attribute reference to the converted name.
+python3 - "$TALLOC_DIR/buildtools/wafsamba/samba_optimisation.py" <<'PY'
+from pathlib import Path
+import sys
+
+path = Path(sys.argv[1])
+source = path.read_text()
+old = "Build.cPickle"
+count = source.count(old)
+if count < 1:
+    raise SystemExit("Expected Build.cPickle reference was not found in samba_optimisation.py.")
+path.write_text(source.replace(old, "Build.pickle"))
+print("Updated legacy Build.cPickle references:", count)
+PY
+
 # Python 3.8 removed time.clock(). On Unix, Python 2's implementation
 # measured process CPU time, so time.process_time() is the compatible API.
 # Talloc 2.1.14 still uses this in its legacy Samba Waf build helpers.
