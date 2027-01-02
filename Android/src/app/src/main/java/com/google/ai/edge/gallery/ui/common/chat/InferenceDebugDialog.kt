@@ -74,6 +74,14 @@ fun InferenceDebugDialog(
           DiagnosticRow("Time to first callback", "${stats.timeToFirstTokenMs} ms")
           DiagnosticRow("Prompt TPS · estimated", formatRate(stats.promptTokensPerSecond))
           DiagnosticRow("Generation TPS", formatRate(stats.generationTokensPerSecond))
+          DiagnosticRow(
+            "End-to-end TPS",
+            formatRate(
+              if (stats.totalInferenceMs > 0L && stats.outputTokens >= 0) {
+                stats.outputTokens * 1000.0 / stats.totalInferenceMs
+              } else 0.0
+            ),
+          )
           DiagnosticRow("Generation duration", "${stats.generationMs} ms")
           DiagnosticRow("Total inference", "${stats.totalInferenceMs} ms")
           DiagnosticRow("Preparation", "${stats.preparationMs} ms")
