@@ -33,29 +33,32 @@ class MockOffscreenCanvas {
   }
 }
 
-class MockHtmlCanvas {
-  constructor(width, height) {
-    this.width = width;
-    this.height = height;
-    this.context2d = new Mock2DContext();
-    this.lastContextType = null;
-  }
-
-  getContext(type) {
-    this.lastContextType = type;
-    if (type === "2d") return this.context2d;
-    if (type === "webgl" || type === "webgl2" || type === "experimental-webgl") {
-      return { drawingBufferWidth: this.width, drawingBufferHeight: this.height };
-    }
-    return null;
-  }
-}
-
 function makeRuntime(search) {
+  // Each VM needs its own HTMLCanvasElement constructor. The bootstrap patches
+  // its prototype, so sharing one constructor across runtimes stacks the patch
+  // repeatedly and makes later tests scale the same canvas more than once.
+  class RuntimeHtmlCanvas {
+    constructor(width, height) {
+      this.width = width;
+      this.height = height;
+      this.context2d = new Mock2DContext();
+      this.lastContextType = null;
+    }
+
+    getContext(type) {
+      this.lastContextType = type;
+      if (type === "2d") return this.context2d;
+      if (type === "webgl" || type === "webgl2" || type === "experimental-webgl") {
+        return { drawingBufferWidth: this.width, drawingBufferHeight: this.height };
+      }
+      return null;
+    }
+  }
+
   const window = { OffscreenCanvas: MockOffscreenCanvas };
   const context = vm.createContext({
     window,
-    HTMLCanvasElement: MockHtmlCanvas,
+    HTMLCanvasElement: RuntimeHtmlCanvas,
     URLSearchParams,
     location: { search },
     WeakMap,
@@ -65,7 +68,7 @@ function makeRuntime(search) {
     Reflect,
   });
   vm.runInContext(bootstrap, context, { filename: "tiny-garden-render-scale.js" });
-  return { window, HTMLCanvas: context.HTMLCanvasElement };
+  return { window, HTMLCanvas: RuntimeHtmlCanvas };
 }
 
 {
