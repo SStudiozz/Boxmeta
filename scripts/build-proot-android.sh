@@ -504,6 +504,29 @@ print("Patched Talloc large-file detection to compile-time target validation.")
 PY
 
 
+# The upstream Talloc archive command only includes bin/default/talloc*.o.
+# Talloc itself references libreplace wrappers, so add the production
+# lib/replace objects that provide rep_fprintf/rep_vsnprintf to the same
+# static archive. The embedded build has already excluded replace-test.
+python3 - "$WORK_DIR/make-talloc-static.sh" <<'PY'
+from pathlib import Path
+import sys
+
+path = Path(sys.argv[1])
+source = path.read_text()
+old = '"$AR" rcs "$STATIC_ROOT/lib/libtalloc.a" bin/default/talloc*.o'
+new = '''REPLACE_OBJECTS=(bin/default/lib/replace/*.o)
+if [ "${#REPLACE_OBJECTS[@]}" -eq 0 ]; then
+    echo "No libreplace production objects were built; refusing to create an incomplete libtalloc.a." >&2
+    exit 1
+fi
+"$AR" rcs "$STATIC_ROOT/lib/libtalloc.a" bin/default/talloc*.o "${REPLACE_OBJECTS[@]}"'''
+if source.count(old) != 1:
+    raise SystemExit("Could not uniquely locate the upstream Talloc archive command.")
+path.write_text(source.replace(old, new, 1))
+print("Included libreplace production objects in libtalloc.a.")
+PY
+
 ./make-talloc-static.sh
 ./make-proot-for-apk.sh
 
