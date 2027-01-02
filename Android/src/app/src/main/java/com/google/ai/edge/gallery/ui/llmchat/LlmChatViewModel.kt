@@ -196,6 +196,45 @@ open class LlmChatViewModelBase() : ChatViewModel() {
     return CceCompactor.countTokens(GalleryApplication.appContext, buildContextHistoryJson(model))
   }
 
+  /** Automatically compact immediately after a completed response crosses the chosen threshold. */
+  private suspend fun compactContextIfThresholdReached(model: Model) {
+    if (_uiState.value.inProgress || _isCompactingContext.value) return
+    val originalJson = buildContextHistoryJson(model)
+    val before = CceCompactor.countTokens(GalleryApplication.appContext, originalJson)
+    val threshold = CceSettings.getTokenThreshold(GalleryApplication.appContext)
+    if (before < threshold) return
+
+    _isCompactingContext.value = true
+    try {
+      val compactedJson = CceCompactor.compact(
+        GalleryApplication.appContext, originalJson, "", threshold
+      )
+      if (compactedJson == originalJson) {
+        _contextCompactionStatus.value =
+          "Context reached $threshold tokens, but CCE could not reduce this transcript yet."
+        return
+      }
+      val compactedTokens = CceCompactor.countTokens(GalleryApplication.appContext, compactedJson)
+      if (compactedTokens >= before) return
+      val after = applyCompactedHistory(model, compactedJson)
+      if (model.runtimeHelper !== LlamaCppModelHelper) {
+        model.runtimeHelper.resetConversation(
+          model = model,
+          systemInstruction = _currentSystemPrompt.value.takeIf { it.isNotBlank() }
+            ?.let { Contents.of(Content.Text(it)) },
+        )
+      }
+      _contextCompactionStatus.value =
+        "Automatically compacted $before → $after tokens at the $threshold-token limit."
+      Log.i(TAG, "Automatic post-response CCE compaction: $before -> $after tokens for ${model.name}")
+    } catch (error: Exception) {
+      Log.e(TAG, "Automatic context compaction failed", error)
+      _contextCompactionStatus.value = "Automatic compaction failed; the original conversation was kept."
+    } finally {
+      _isCompactingContext.value = false
+    }
+  }
+
   /** Manually compact the active chat regardless of whether its automatic threshold was reached. */
   fun compactContextNow(model: Model) {
     if (_uiState.value.inProgress || _isCompactingContext.value) {
@@ -334,7 +373,8 @@ open class LlmChatViewModelBase() : ChatViewModel() {
     Log.d(TAG, "Attempting to persist assistant message for model: ${model.name}")
     viewModelScope.launch(Dispatchers.IO) {
       try {
-        // Use Mutex to ensure thread-safe message saving
+        var persisted = false
+        // Use Mutex to ensure thread-safe message saving.
         conversationMutex.withLock {
           val convId = currentConversationId
           if (convId == null) {
@@ -351,6 +391,7 @@ open class LlmChatViewModelBase() : ChatViewModel() {
             )
             Log.d(TAG, "Successfully persisted assistant message to conversation: $convId")
             persistQueuedWorkspaceArtifacts(repo, convId)
+            persisted = true
           } catch (fkException: android.database.sqlite.SQLiteConstraintException) {
             Log.w(TAG, "Foreign key constraint failed for assistant message, conversation might not be committed yet. Retrying...", fkException)
             // Retry after a short delay to ensure conversation is committed
@@ -363,8 +404,10 @@ open class LlmChatViewModelBase() : ChatViewModel() {
             )
             Log.d(TAG, "Successfully persisted assistant message to conversation on retry: $convId")
             persistQueuedWorkspaceArtifacts(repo, convId)
+            persisted = true
           }
         }
+        if (persisted) compactContextIfThresholdReached(model)
       } catch (e: Exception) {
         Log.e(TAG, "Failed to persist assistant message", e)
       }
