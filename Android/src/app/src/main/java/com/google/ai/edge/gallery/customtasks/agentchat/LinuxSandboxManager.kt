@@ -94,6 +94,60 @@ internal object LinuxSandboxManager {
     }
   }
 
+  /** Atomically write a bounded file beneath the private workspace without following symlinks. */
+  fun writeWorkspaceFile(context: Context, requestedPath: String, content: ByteArray): File =
+    synchronized(commandLock) {
+      require(content.isNotEmpty()) { "The generated file is empty." }
+      require(content.size <= 512 * 1024) { "Generated SVG files are limited to 512 KiB." }
+      val raw = requestedPath.trim().replace('\\\\', '/')
+      require(raw.isNotEmpty() && !raw.contains('\\u0000')) { "Provide a workspace-relative path." }
+      val relative = Paths.get(raw.removePrefix("/workspace/").removePrefix("./")).normalize()
+      require(!relative.isAbsolute && relative.toString().isNotBlank() && !relative.startsWith("..")) {
+        "The output path must stay inside /workspace."
+      }
+      val root = workspace(context).canonicalFile.toPath()
+      check(Files.isDirectory(root)) { "The Linux workspace does not exist." }
+      val target = root.resolve(relative).normalize()
+      require(target.startsWith(root) && target != root) { "The output path escapes /workspace." }
+
+      val parent = target.parent ?: error("The output file needs a parent directory.")
+      var current = root
+      for (part in root.relativize(parent)) {
+        current = current.resolve(part)
+        check(!Files.isSymbolicLink(current)) { "Output paths cannot follow symbolic links." }
+        if (!Files.exists(current, LinkOption.NOFOLLOW_LINKS)) {
+          check(current.toFile().mkdir()) { "Cannot create output directory: $current" }
+        }
+        check(Files.isDirectory(current, LinkOption.NOFOLLOW_LINKS)) {
+          "An output path component is not a directory."
+        }
+      }
+      check(!Files.isSymbolicLink(target)) { "Cannot overwrite a symbolic link." }
+      if (Files.exists(target, LinkOption.NOFOLLOW_LINKS)) {
+        check(Files.isRegularFile(target, LinkOption.NOFOLLOW_LINKS)) {
+          "The output path already exists and is not a regular file."
+        }
+      }
+      val temp = File(parent.toFile(), ".${target.fileName}.tmp-${UUID.randomUUID()}")
+      try {
+        FileOutputStream(temp).use { it.write(content); it.fd.sync() }
+        val canonicalParent = parent.toFile().canonicalFile.toPath()
+        check(canonicalParent.startsWith(root)) { "The output directory resolves outside /workspace." }
+        java.nio.file.Files.move(
+          temp.toPath(),
+          target,
+          java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+        )
+      } finally {
+        temp.delete()
+      }
+      val output = target.toFile().canonicalFile
+      check(output.toPath().startsWith(root) && Files.isRegularFile(output.toPath(), LinkOption.NOFOLLOW_LINKS)) {
+        "The generated file could not be verified inside /workspace."
+      }
+      output
+    }
+
   /**
    * Resolve a regular file inside the mirrored /workspace only. Absolute /workspace paths and
    * relative paths are accepted; traversal and symlink components are rejected.
