@@ -34,6 +34,9 @@ const requiredRuntime = [
   "switchToWasmFallback",
   "generateSequenceWebM",
   "track.requestFrame()",
+  "recordWebMFromBlobs",
+  "frameBlobs.push",
+  "tagWebGpuExecutionError",
   "this.tok(text, { truncation: false })",
 ];
 for (const token of requiredRuntime) {
@@ -45,9 +48,22 @@ const requiredPage = [
   "generateSequenceWebM(runtime,scenes",
   "BoxmetaExport.appendBase64",
   "window.BoxmetaExport.setKeepScreenOn(true)",
+  "CC BY-NC 4.0",
+  "Non-commercial use only",
+  'stage==="assemble"',
 ];
 for (const token of requiredPage) {
   if (!inlineMatch[1].includes(token)) throw new Error("Generator page is missing required contract: " + token);
+}
+
+const sequenceStart = runtime.indexOf("export async function generateSequenceWebM(");
+if (sequenceStart < 0) throw new Error("The chained generation pipeline is missing.");
+const sequence = runtime.slice(sequenceStart);
+if (!sequence.includes("await recordWebMFromBlobs(frameBlobs")) {
+  throw new Error("Generated frames are not assembled into a continuous fixed-rate WebM.");
+}
+if (sequence.includes("const stream = canvas.captureStream(0)")) {
+  throw new Error("The sequence generator must not record while the model is still generating.");
 }
 
 console.log("Drishya browser integration contract: OK");
