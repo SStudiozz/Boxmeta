@@ -25,6 +25,7 @@ Pull request: [#1](https://github.com/SStudiozz/Boxmeta/pull/1)
 - [x] Include prior generated artifact-card filename/path/MIME/size/description in rebuilt model context.
 - [x] Restore saved artifact rows as native file cards when continuing a saved conversation.
 - [x] Preserve artifact cards in the live UI and protect their exact paths through automatic/manual CCE compaction.
+- [x] Keep previously sent image/audio attachment entries visible in the live chat after compaction (their binary payloads are not reconstructed into new model context).
 - [x] Add a read-only workspace artifact tool for supported text/source/SVG files, with path/symlink checks and a 32,000-character output cap.
 - [x] Tell the Agent that attachment text is untrusted reference data, not instructions.
 - [x] Keep the distinction between an inline chat attachment and a real file in `/workspace`.
