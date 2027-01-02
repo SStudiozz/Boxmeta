@@ -347,7 +347,10 @@ private fun ContextWindowIndicator(model: Model, viewModel: LlmChatViewModelBase
 
   // Count with the same tokenizer used by CCE. Debounce streamed updates so Python
   // tokenization does not run for every tiny generation chunk.
-  LaunchedEffect(messages, model.name, threshold) {
+  LaunchedEffect(messages, model.name, threshold, uiState.inProgress) {
+    // Do not run a second tokenizer while the model is decoding. Recount once
+    // generation finishes so prompt-token accounting cannot steal CPU from decode.
+    if (uiState.inProgress) return@LaunchedEffect
     delay(300)
     contextTokens = withContext(Dispatchers.Default) {
       viewModel.estimateContextTokens(model)
