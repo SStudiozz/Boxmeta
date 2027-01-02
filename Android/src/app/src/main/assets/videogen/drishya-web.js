@@ -235,6 +235,9 @@ export class DrishyaWeb {
     if (!this.webgpu) return;
     try { await this.dit?.release(); } catch {}
     try { await this.dec?.release(); } catch {}
+    try { await this.enc?.release(); } catch {}
+    this.enc = null;
+    this.encP = null;
     const opts = { executionProviders: ["wasm"], graphOptimizationLevel: "all" };
     let bytes = await fetchCached(this.base + FILES.dit.name, () => {});
     this.dit = await ort.InferenceSession.create(bytes, opts);
