@@ -167,7 +167,6 @@ open class LlmChatViewModelBase() : ChatViewModel() {
       compactedMessages.add(ChatMessageText(trailingUserText, ChatSide.USER))
     }
     check(compactedMessages.isNotEmpty()) { "Compaction produced no reusable conversation messages." }
-    replaceAllMessages(model, compactedMessages)
 
     val conversationId = currentConversationId
     if (!conversationId.isNullOrBlank()) {
@@ -190,6 +189,8 @@ open class LlmChatViewModelBase() : ChatViewModel() {
         rewrittenRows + retainedRows,
       )
     }
+    // Update the live UI only after the durable transcript replacement succeeds.
+    replaceAllMessages(model, compactedMessages)
     return CceCompactor.countTokens(GalleryApplication.appContext, buildContextHistoryJson(model))
   }
 
