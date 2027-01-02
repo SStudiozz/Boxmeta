@@ -304,8 +304,8 @@ class AgentTools() : ToolSet {
     description = "Create a self-contained, editable SVG illustration from the SVG markup you generate. " +
       "Use this for user requests to generate SVG images. Provide valid SVG XML with a viewBox; " +
       "use inline shapes, paths, text and gradients. External files, scripts, event handlers, " +
-      "foreignObject and network references are rejected. The validated .svg is saved under " +
-      "/workspace/projects/generated-svg and queued as a native chat file card with preview and Save action."
+      "foreignObject and network references are rejected. The validated .svg is saved under the private workspace at " +
+      "projects/generated-svg and queued as a native chat file card with preview and Save action."
   )
   fun createSvgArtifact(
     @ToolParam(description = "Filename without a path, using letters, numbers, hyphens or underscores.")
@@ -315,8 +315,8 @@ class AgentTools() : ToolSet {
     @ToolParam(description = "Short description of the generated illustration.")
     description: String,
   ): Map<String, String> {
-    if (!::context.isInitialized || !LinuxSandboxManager.isInstalled(context)) {
-      return mapOf("status" to "error", "error" to "Install Agent Linux from the Linux panel before creating SVG files.")
+    if (!::context.isInitialized) {
+      return mapOf("status" to "error", "error" to "Agent context has not been initialized.")
     }
     return try {
       validateGeneratedSvg(svgContent)
