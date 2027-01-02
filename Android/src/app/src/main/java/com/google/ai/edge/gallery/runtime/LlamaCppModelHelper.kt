@@ -95,6 +95,7 @@ object LlamaCppModelHelper : LlmModelHelper {
             numThreadsBatch = numThreadsBatch,
             useMmap = runtimeSettings.useMmap,
             useMlock = runtimeSettings.useMlock,
+            useQ8KvCache = runtimeSettings.useQ8KvCache,
             cacheDirectory = if (cacheEnabled) persistentCacheDirectory.absolutePath else null,
             persistentCacheNamespace = modelCacheKey,
         )
