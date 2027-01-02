@@ -262,8 +262,13 @@ export class DrishyaWeb {
         if (this.webgpu === undefined) await this.plan();
         const t0 = performance.now();
         const buf = await fetchCached(this.base + FILES.enc.name, (g, t) => onProgress?.(g, t));
-        this.enc = await ort.InferenceSession.create(buf, {
-          executionProviders: this.webgpu ? ["webgpu", "wasm"] : ["wasm"], graphOptimizationLevel: "all" });
+        try {
+          this.enc = await ort.InferenceSession.create(buf, {
+            executionProviders: this.webgpu ? ["webgpu", "wasm"] : ["wasm"], graphOptimizationLevel: "all" });
+        } catch (error) {
+          if (this.webgpu) throw tagWebGpuExecutionError(error);
+          throw error;
+        }
         this.stats.encoderBytes = buf.byteLength; this.stats.encoderLoadMs = performance.now() - t0;
         return this.enc;
       })().catch((e) => { this.encP = null; throw e; });
