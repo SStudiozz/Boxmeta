@@ -221,6 +221,7 @@ export class DrishyaWeb {
       try { await this.dec?.release(); } catch {}
       this.dit = await ort.InferenceSession.create(ditBytes, opts(["wasm"]));
       this.dec = await ort.InferenceSession.create(decBytes, opts(["wasm"]));
+      this.webgpu = false;
       this.stats.backend = "WebAssembly (WebGPU fallback)";
       this.stats.webgpuFallbackReason = String(gpuError?.message || gpuError);
     }
