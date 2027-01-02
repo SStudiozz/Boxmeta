@@ -170,24 +170,26 @@ open class LlmChatViewModelBase() : ChatViewModel() {
 
     val conversationId = currentConversationId
     if (!conversationId.isNullOrBlank()) {
-      val previousRows = chatRepository.getMessagesSync(conversationId)
-      val preservedRows = previousRows.filter { it.role !in setOf("user", "assistant", "system") }
-      val timestampBase = System.currentTimeMillis()
-      val rewrittenRows = compactedMessages.mapIndexed { index, message ->
-        Message(
-          conversationId = conversationId,
-          role = if (message.side == ChatSide.USER) "user" else "assistant",
-          content = message.content,
-          timestamp = timestampBase + index,
+      conversationMutex.withLock {
+        val previousRows = chatRepository.getMessagesSync(conversationId)
+        val preservedRows = previousRows.filter { it.role !in setOf("user", "assistant", "system") }
+        val timestampBase = System.currentTimeMillis()
+        val rewrittenRows = compactedMessages.mapIndexed { index, message ->
+          Message(
+            conversationId = conversationId,
+            role = if (message.side == ChatSide.USER) "user" else "assistant",
+            content = message.content,
+            timestamp = timestampBase + index,
+          )
+        }
+        val retainedRows = preservedRows.mapIndexed { index, row ->
+          row.copy(timestamp = timestampBase + rewrittenRows.size + index)
+        }
+        chatRepository.replaceMessagesForConversation(
+          conversationId,
+          rewrittenRows + retainedRows,
         )
       }
-      val retainedRows = preservedRows.mapIndexed { index, row ->
-        row.copy(timestamp = timestampBase + rewrittenRows.size + index)
-      }
-      chatRepository.replaceMessagesForConversation(
-        conversationId,
-        rewrittenRows + retainedRows,
-      )
     }
     // Update the live UI only after the durable transcript replacement succeeds.
     replaceAllMessages(model, compactedMessages)
