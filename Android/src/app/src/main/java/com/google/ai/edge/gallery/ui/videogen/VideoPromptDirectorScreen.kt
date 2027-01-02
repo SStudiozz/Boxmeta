@@ -190,10 +190,24 @@ fun VideoPromptDirectorScreen(
         }
       }
       Button(
-        onClick = { showGenerator = true },
+        onClick = {
+          val model = selectedModel
+          val ownerTask = model?.let { selected ->
+            managerState.tasks.firstOrNull { task -> task.models.any { it.name == selected.name } }
+          }
+          if (model != null && model.instance != null && ownerTask != null) {
+            modelManagerViewModel.cleanupModel(context, ownerTask, model) {
+              android.os.Handler(android.os.Looper.getMainLooper()).post {
+                showGenerator = true
+              }
+            }
+          } else {
+            showGenerator = true
+          }
+        },
         modifier = Modifier.fillMaxWidth(),
       ) {
-        Text("Generate video with Drishya Tiny")
+        Text("Unload planning model and generate video")
       }
     }
     Spacer(Modifier.height(24.dp))
