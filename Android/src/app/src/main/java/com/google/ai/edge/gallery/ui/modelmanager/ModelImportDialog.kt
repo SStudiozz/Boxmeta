@@ -157,11 +157,20 @@ fun ModelImportDialog(
   val fileName by remember { mutableStateOf(ensureValidFileName(info.second)) }
 
   val isMobileMoE = fileName.endsWith(".pte", ignoreCase = true)
+  val isLlamaCppGguf = fileName.endsWith(".gguf", ignoreCase = true)
   val importConfigs =
-    remember(isMobileMoE) {
-      if (!isMobileMoE) {
-        IMPORT_CONFIGS_LLM
-      } else {
+    remember(isMobileMoE, isLlamaCppGguf) {
+      when {
+        isLlamaCppGguf ->
+          IMPORT_CONFIGS_LLM.filterNot {
+            it.key == ConfigKeys.SUPPORT_IMAGE ||
+              it.key == ConfigKeys.SUPPORT_AUDIO ||
+              it.key == ConfigKeys.SUPPORT_MOBILE_ACTIONS ||
+              it.key == ConfigKeys.SUPPORT_THINKING ||
+              it.key == ConfigKeys.COMPATIBLE_ACCELERATORS
+          }
+        !isMobileMoE -> IMPORT_CONFIGS_LLM
+        else -> {
         IMPORT_CONFIGS_LLM
           .filterNot {
             it.key == ConfigKeys.DEFAULT_TOPK ||
@@ -256,12 +265,12 @@ fun ModelImportDialog(
           Button(
             onClick = {
               val supportedAccelerators =
-                (convertValueToTargetType(
-                    value = values.get(ConfigKeys.COMPATIBLE_ACCELERATORS.label)!!,
+                values[ConfigKeys.COMPATIBLE_ACCELERATORS.label]?.let { value ->
+                  (convertValueToTargetType(
+                    value = value,
                     valueType = ValueType.STRING,
-                  )
-                    as String)
-                  .split(",")
+                  ) as String).split(",").filter { it.isNotBlank() }
+                } ?: emptyList()
               val defaultMaxTokens =
                 convertValueToTargetType(
                   value = values.get(ConfigKeys.DEFAULT_MAX_TOKENS.label)!!,

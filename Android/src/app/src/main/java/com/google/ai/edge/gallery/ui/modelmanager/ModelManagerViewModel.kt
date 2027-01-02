@@ -1261,11 +1261,13 @@ constructor(
         }
         .toMutableList()
     val llmMaxToken = info.llmConfig.defaultMaxTokens
-    val llmSupportImage = info.llmConfig.supportImage
-    val llmSupportAudio = info.llmConfig.supportAudio
-    val llmSupportTinyGarden = info.llmConfig.supportTinyGarden
-    val llmSupportMobileActions = info.llmConfig.supportMobileActions
-    val llmSupportThinking = info.llmConfig.supportThinking
+    val isLlamaCppGguf = info.fileName.endsWith(".gguf", ignoreCase = true)
+    // The current imported GGUF runner exposes text generation only.
+    val llmSupportImage = !isLlamaCppGguf && info.llmConfig.supportImage
+    val llmSupportAudio = !isLlamaCppGguf && info.llmConfig.supportAudio
+    val llmSupportTinyGarden = !isLlamaCppGguf && info.llmConfig.supportTinyGarden
+    val llmSupportMobileActions = !isLlamaCppGguf && info.llmConfig.supportMobileActions
+    val llmSupportThinking = !isLlamaCppGguf && info.llmConfig.supportThinking
     val configs: MutableList<Config> =
       createLlmChatConfigs(
           defaultMaxToken = llmMaxToken,

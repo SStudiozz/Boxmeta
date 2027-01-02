@@ -25,6 +25,7 @@ import com.google.ai.edge.gallery.data.BuiltInTaskId
 import com.google.ai.edge.gallery.data.Category
 import com.google.ai.edge.gallery.data.Model
 import com.google.ai.edge.gallery.data.Task
+import com.google.ai.edge.gallery.runtime.LlamaCppModelHelper
 import com.google.ai.edge.gallery.runtime.MobileMoEModelHelper
 import com.google.ai.edge.gallery.ui.llmchat.LlmChatModelHelper
 import com.google.ai.edge.litertlm.tool
@@ -91,6 +92,22 @@ class AgentChatTask @Inject constructor() : CustomTask {
       return
     }
 
+    if (model.downloadFileName.endsWith(".gguf", ignoreCase = true)) {
+      // Imported llama.cpp GGUF models are text-only; this runtime does not expose tool calling.
+      LlamaCppModelHelper.initialize(
+        context = context,
+        model = model,
+        supportImage = false,
+        supportAudio = false,
+        onDone = onDone,
+        systemInstruction = null,
+        tools = emptyList(),
+        enableConversationConstrainedDecoding = false,
+        coroutineScope = coroutineScope,
+      )
+      return
+    }
+
     agentTools.skillManagerViewModel.loadSkills {
       LlmChatModelHelper.initialize(
         context = context,
@@ -111,10 +128,12 @@ class AgentChatTask @Inject constructor() : CustomTask {
     model: Model,
     onDone: () -> Unit,
   ) {
-    if (model.downloadFileName.endsWith(".pte", ignoreCase = true)) {
-      MobileMoEModelHelper.cleanUp(model = model, onDone = onDone)
-    } else {
-      LlmChatModelHelper.cleanUp(model = model, onDone = onDone)
+    when {
+      model.downloadFileName.endsWith(".pte", ignoreCase = true) ->
+        MobileMoEModelHelper.cleanUp(model = model, onDone = onDone)
+      model.downloadFileName.endsWith(".gguf", ignoreCase = true) ->
+        LlamaCppModelHelper.cleanUp(model = model, onDone = onDone)
+      else -> LlmChatModelHelper.cleanUp(model = model, onDone = onDone)
     }
   }
 
