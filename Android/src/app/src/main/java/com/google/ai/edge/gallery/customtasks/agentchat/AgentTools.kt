@@ -301,6 +301,107 @@ class AgentTools() : ToolSet {
   }
 
   @Tool(
+    description = "Create a self-contained, editable SVG illustration from the SVG markup you generate. " +
+      "Use this for user requests to generate SVG images. Provide valid SVG XML with a viewBox; " +
+      "use inline shapes, paths, text and gradients. External files, scripts, event handlers, " +
+      "foreignObject and network references are rejected. The validated .svg is saved under " +
+      "/workspace/projects/generated-svg and queued as a native chat file card with preview and Save action."
+  )
+  fun createSvgArtifact(
+    @ToolParam(description = "Filename without a path, using letters, numbers, hyphens or underscores.")
+    filename: String,
+    @ToolParam(description = "Complete self-contained SVG XML markup.")
+    svgContent: String,
+    @ToolParam(description = "Short description of the generated illustration.")
+    description: String,
+  ): Map<String, String> {
+    if (!::context.isInitialized || !LinuxSandboxManager.isInstalled(context)) {
+      return mapOf("status" to "error", "error" to "Install Agent Linux from the Linux panel before creating SVG files.")
+    }
+    return try {
+      validateGeneratedSvg(svgContent)
+      val baseName = filename.trim().removeSuffix(".svg")
+      require(Regex("[A-Za-z0-9][A-Za-z0-9_-]{0,59}").matches(baseName)) {
+        "Filename must contain 1-60 letters, numbers, hyphens or underscores."
+      }
+      val relativePath = "projects/generated-svg/$baseName.svg"
+      LinuxSandboxManager.writeWorkspaceFile(context, relativePath, svgContent.toByteArray(Charsets.UTF_8))
+      val artifact = describeWorkspaceArtifact(
+        context,
+        relativePath,
+        description.ifBlank { "Generated editable SVG illustration." },
+      )
+      synchronized(artifactLock) {
+        pendingWorkspaceArtifacts.removeAll { it.relativePath == artifact.relativePath }
+        pendingWorkspaceArtifacts.add(artifact)
+      }
+      mapOf(
+        "status" to "attached",
+        "file_name" to artifact.fileName,
+        "workspace_path" to "/workspace/" + artifact.relativePath,
+        "size_bytes" to artifact.sizeBytes.toString(),
+        "message" to "Validated SVG saved and queued as a native chat attachment."
+      )
+    } catch (error: Exception) {
+      Log.w(TAG, "Could not create SVG artifact", error)
+      mapOf("status" to "error", "error" to (error.message ?: "SVG generation failed."))
+    }
+  }
+
+  private fun validateGeneratedSvg(source: String) {
+    require(source.isNotBlank() && source.toByteArray(Charsets.UTF_8).size <= 512 * 1024) {
+      "SVG content must be between 1 byte and 512 KiB."
+    }
+    val lower = source.lowercase()
+    require(!lower.contains("<!doctype") && !lower.contains("<!entity")) {
+      "SVG document types and custom entities are not allowed."
+    }
+    val factory = javax.xml.parsers.DocumentBuilderFactory.newInstance().apply {
+      isNamespaceAware = true
+      isXIncludeAware = false
+      isExpandEntityReferences = false
+      setFeature("http://apache.org/xml/features/disallow-doctype-decl", true)
+      setFeature("http://xml.org/sax/features/external-general-entities", false)
+      setFeature("http://xml.org/sax/features/external-parameter-entities", false)
+      setFeature("http://apache.org/xml/features/nonvalidating/load-external-dtd", false)
+    }
+    val builder = factory.newDocumentBuilder().apply {
+      setEntityResolver { _, _ -> org.xml.sax.InputSource(java.io.StringReader("")) }
+    }
+    val document = builder.parse(org.xml.sax.InputSource(java.io.StringReader(source)))
+    val root = document.documentElement ?: error("SVG has no root element.")
+    require(root.localName == "svg" || root.nodeName.substringAfter(':') == "svg") {
+      "The document root must be an <svg> element."
+    }
+    val forbiddenElements = setOf("script", "foreignobject", "iframe", "object", "embed")
+    val nodes = document.getElementsByTagName("*")
+    for (index in 0 until nodes.length) {
+      val element = nodes.item(index) as? org.w3c.dom.Element ?: continue
+      val tag = (element.localName ?: element.tagName.substringAfter(':')).lowercase()
+      require(tag !in forbiddenElements) { "SVG element <$tag> is not allowed." }
+      val attributes = element.attributes
+      for (attributeIndex in 0 until attributes.length) {
+        val attribute = attributes.item(attributeIndex)
+        val name = (attribute.localName ?: attribute.nodeName.substringAfter(':')).lowercase()
+        val value = attribute.nodeValue.trim()
+        require(!name.startsWith("on")) { "SVG event-handler attributes are not allowed." }
+        if (name in setOf("href", "src")) {
+          require(value.isEmpty() || value.startsWith("#")) {
+            "SVG references must be local fragment references; external resources are blocked."
+          }
+        }
+        require(!Regex("(?i)javascript:|data:|https?:|file:|@import|expression\\s*\\(").containsMatchIn(value)) {
+          "SVG contains an unsafe resource or script expression."
+        }
+        val urlReferences = Regex("(?i)url\\(([^)]*)\\)").findAll(value)
+        require(urlReferences.all { match ->
+          match.groupValues[1].trim().trim('\'', '"').startsWith("#")
+        }) { "SVG paint references must point to local fragment IDs." }
+      }
+    }
+  }
+
+  @Tool(
     description = "Read-only inspection of Boxmeta's actual Linux environment. " +
       "Call this before answering questions about your VM, Linux sandbox, installed tools, " +
       "workspace, CPU/RAM limits or headless browser. It reports facts from the device; " +
