@@ -108,12 +108,12 @@ $("generate").onclick=async()=>{
       onProgress:(done,total,scene,stage)=>{
         $("generationProgress").value=100*done/total;
         $("progressText").textContent=stage==="assemble"
-          ? "Assembling final video · "+done+" / "+total+" frames"
-          : "Encoding segment "+(scene+1)+" · "+done+" / "+total+" frames";
+          ? "Assembling final video · "+Math.max(0,done-total/2)+" / "+total/2+" frames"
+          : "Preparing scene "+(scene+1)+" · "+done+" / "+total/2+" frames";
       },
       onAssemble:(frameCount)=>{$("progressText").textContent="All "+scenes.length+" segments generated. Assembling "+frameCount+" frames into a continuous WebM…";},
       onStep:(scene,step,count,ms)=>{$("progressText").textContent="Scene "+(scene+1)+"/"+scenes.length+" · diffusion step "+step+"/"+count+" · "+(ms/1000).toFixed(1)+"s";},
-      onScene:(done,total,timing,backend)=>{$("progressText").textContent="Finished segment "+done+"/"+total+" · "+backend+" · "+(timing.totalMs/1000).toFixed(1)+"s inference";},
+      onScene:(done,total,timing,backend)=>{$("progressText").textContent=timing?.totalMs!=null?"Finished segment "+done+"/"+total+" · "+backend+" · "+(timing.totalMs/1000).toFixed(1)+"s inference":"Scene "+done+"/"+total+" · "+backend+" · "+(timing?.status||"working");},
     });
     outputBlob=result.blob;
     if(outputUrl)URL.revokeObjectURL(outputUrl);
