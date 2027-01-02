@@ -3,6 +3,7 @@ package com.google.ai.edge.gallery.ui.videogen
 import com.google.ai.edge.gallery.data.Model
 import com.google.ai.edge.gallery.runtime.runtimeHelper
 import kotlinx.coroutines.CoroutineScope
+import java.util.UUID
 import kotlinx.coroutines.suspendCancellableCoroutine
 
 /**
@@ -31,6 +32,7 @@ class LocalVideoPromptPlanner(
     coroutineScope: CoroutineScope,
   ): String = suspendCancellableCoroutine { continuation ->
     val output = StringBuilder()
+    val sessionId = "video_prompt_" + UUID.randomUUID().toString()
     continuation.invokeOnCancellation {
       runCatching { model.runtimeHelper.stopResponse(model) }
     }
