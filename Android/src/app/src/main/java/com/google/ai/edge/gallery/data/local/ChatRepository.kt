@@ -101,4 +101,8 @@ class ChatRepository @Inject constructor(
 
     suspend fun deleteMessagesForConversation(conversationId: String) =
         messageDao.deleteAllForConversation(conversationId)
+
+    /** Atomically replace a conversation's stored transcript after context compaction. */
+    suspend fun replaceMessagesForConversation(conversationId: String, messages: List<Message>) =
+        messageDao.replaceAllForConversation(conversationId, messages)
 }
