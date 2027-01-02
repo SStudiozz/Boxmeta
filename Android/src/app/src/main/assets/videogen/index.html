@@ -81,7 +81,9 @@ $("load").onclick=async()=>{
   try {
     const stats=await model.load((loaded,total)=>{
       $("downloadProgress").value=total?100*loaded/total:0;
-      $("status").textContent="Model download/cache: "+mb(loaded)+" / "+mb(total);
+      $("status").textContent=loaded>=total
+        ?"Weights cached. Initializing ONNX sessions and tokenizer…"
+        :"Model download/cache: "+mb(loaded)+" / "+mb(total);
     });
     runtime=model;isLoaded=true;$("downloadProgress").value=100;
     $("backend").textContent=stats.backend;
@@ -99,6 +101,7 @@ $("generate").onclick=async()=>{
   $("resultCard").hidden=true;$("generationProgress").value=0;
   const seed=Number($("seed").value)>>>0,steps=Number($("steps").value);
   const totalFrames=scenes.reduce((sum,s)=>sum+Math.ceil(Number(s.durationSeconds||2)*8)+1,0);
+  if(window.BoxmetaExport?.setKeepScreenOn)window.BoxmetaExport.setKeepScreenOn(true);
   try {
     const result=await generateSequenceWebM(runtime,scenes,{
       steps,seed,signal:controller.signal,
@@ -115,6 +118,7 @@ $("generate").onclick=async()=>{
   } catch(e) {
     $("progressText").textContent=(e.name==="AbortError"?"Cancelled: ":"Generation failed: ")+(e.message||e);
   } finally {
+    if(window.BoxmetaExport?.setKeepScreenOn)window.BoxmetaExport.setKeepScreenOn(false);
     controller=null;$("generate").disabled=!isLoaded || scenes.length===0;$("cancel").disabled=true;
   }
 };
