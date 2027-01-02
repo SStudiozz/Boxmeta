@@ -22,6 +22,9 @@ Pull request: [#1](https://github.com/SStudiozz/Boxmeta/pull/1)
 - [x] Stream-read document text with a 50,000-character combined limit and a 30,000-character per-document limit; do not read an unbounded file and truncate afterward.
 - [x] Show removable attachment chips and report unreadable or truncated documents.
 - [x] Include the filename and document text in the submitted message.
+- [x] Include prior generated artifact-card filename/path/MIME/size/description in rebuilt model context.
+- [x] Restore saved artifact rows as native file cards when continuing a saved conversation.
+- [x] Add a read-only workspace artifact tool for supported text/source/SVG files, with path/symlink checks and a 32,000-character output cap.
 - [x] Tell the Agent that attachment text is untrusted reference data, not instructions.
 - [x] Keep the distinction between an inline chat attachment and a real file in `/workspace`.
 - [x] Attach generated workspace files as native chat cards with Preview and Save actions.
