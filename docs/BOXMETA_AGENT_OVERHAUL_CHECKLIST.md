@@ -47,6 +47,8 @@ Pull request: [#1](https://github.com/SStudiozz/Boxmeta/pull/1)
 - [x] Keep native, balanced, and potato internal-resolution presets.
 - [x] Scale Tiny Garden's 256x256 OffscreenCanvas and visible canvas backing stores while preserving logical drawing coordinates and CSS layout.
 - [x] Scale HTML canvas backing dimensions for 2D, WebGL, WebGL2, and experimental WebGL contexts so the rendering buffer—not merely the displayed element—is reduced.
+- [x] Add a Node smoke test that executes the exact inline startup script against 2D, OffscreenCanvas, WebGL/WebGL2 and 75%/50%/native cases.
+- [ ] Pass the new CI smoke test and verify visual/input alignment on Android.
 - [ ] Verify canvas sharpness, layout, input alignment, and actual frame-time/workload differences at each preset on Android.
 - [ ] Verify the WebGL path in a WebView page that creates a WebGL drawing buffer and sizes its viewport from the canvas/drawing buffer.
 
