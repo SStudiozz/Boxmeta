@@ -546,7 +546,7 @@ export async function generateSequenceWebM(drishya, scenes, {
       try {
         result = await drishya.generate(String(scene.prompt || ""), generationOptions);
       } catch (error) {
-        if (!drishya.webgpu || signal?.aborted) throw error;
+        if (!drishya.webgpu || !error?.drishyaWebGpuError || signal?.aborted) throw error;
         onScene(index + 1, scenes.length, { status: "Retrying on WASM", error: String(error?.message || error) }, "Switching to WASM fallback");
         await drishya.switchToWasmFallback();
         result = await drishya.generate(String(scene.prompt || ""), generationOptions);
