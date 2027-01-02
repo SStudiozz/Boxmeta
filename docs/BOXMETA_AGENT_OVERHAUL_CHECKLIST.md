@@ -52,7 +52,9 @@ Pull request: [#1](https://github.com/SStudiozz/Boxmeta/pull/1)
 - [x] Use the bundled CCE tokenizer for context-token counting and offer a selectable 512–32768-token automatic threshold.
 - [x] Provide a manual `Compact now` path and persist compacted chat history while retaining non-chat artifact rows.
 - [x] Retain the existing benchmark measures for prefill tokens/second, decode tokens/second, and time to first token.
+- [x] Add a foreground service with an ongoing notification and bounded partial wake lock for user-started inference; the notification Stop action routes to the active model.
 - [ ] Record baseline and post-change measurements on the same model, accelerator, prompt, context length, and phone conditions.
+- [ ] Verify background continuation, notification visibility, Stop action, cleanup, and behavior after process death/force-stop on Android.
 - [ ] Confirm that any claimed tokens/second improvement is supported by decode measurements; latency-log improvements alone are not proof of higher decode speed.
 
 ## 6. SVG generation and image conversion
