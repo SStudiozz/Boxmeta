@@ -69,14 +69,14 @@ function makeRuntime(search) {
 }
 
 {
-  const { HTMLCanvas } = makeRuntime("?renderScale=0.5");
+  const { window, HTMLCanvas } = makeRuntime("?renderScale=0.5");
   const canvas = new HTMLCanvas(256, 256);
   const ctx = canvas.getContext("2d");
   assert.equal(canvas.width, 128);
   assert.equal(canvas.height, 128);
   assert.deepEqual(Array.from(ctx.transform), [0.5, 0, 0, 0.5, 0, 0]);
 
-  const offscreen = new (makeRuntime("?renderScale=0.5").window.OffscreenCanvas)(256, 256);
+  const offscreen = new window.OffscreenCanvas(256, 256);
   const offscreenContext = offscreen.getContext("2d");
   assert.equal(offscreen.width, 128);
   assert.equal(offscreen.height, 128);
