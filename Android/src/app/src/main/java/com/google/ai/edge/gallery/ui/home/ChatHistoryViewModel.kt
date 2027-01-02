@@ -12,6 +12,7 @@ import com.google.ai.edge.gallery.data.local.entities.Conversation
 import com.google.ai.edge.gallery.data.local.entities.Message
 import com.google.ai.edge.gallery.data.Model
 import com.google.ai.edge.gallery.ui.common.chat.ChatMessage
+import com.google.ai.edge.gallery.ui.common.chat.ChatMessageArtifact
 import com.google.ai.edge.gallery.ui.common.chat.ChatMessageText
 import com.google.ai.edge.gallery.ui.common.chat.ChatSide
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -161,12 +162,21 @@ class ChatHistoryViewModel @Inject constructor(
         val messages = runBlocking {
             chatRepository.getMessagesSync(conversation.id)
         }
-        val chatMessages = messages.map { message ->
-            ChatMessageText(
-                content = message.content,
-                side = if (message.role == "user") ChatSide.USER else ChatSide.AGENT,
-                latencyMs = message.latencyMs.toFloat()
-            )
+        val chatMessages = messages.mapNotNull { message ->
+            when (message.role) {
+                "artifact" -> ChatMessageArtifact.fromStorageJson(message.content)
+                "user" -> ChatMessageText(
+                    content = message.content,
+                    side = ChatSide.USER,
+                    latencyMs = message.latencyMs.toFloat()
+                )
+                "assistant" -> ChatMessageText(
+                    content = message.content,
+                    side = ChatSide.AGENT,
+                    latencyMs = message.latencyMs.toFloat()
+                )
+                else -> null
+            }
         }
         
         // Create a Model object for the conversation (simplified for continuation)
