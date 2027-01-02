@@ -126,12 +126,12 @@ $("save").onclick=async()=>{
     if(window.BoxmetaExport){
       const name="boxmeta-drishya-"+Date.now()+".webm";
       if(!window.BoxmetaExport.beginExport(name))throw new Error(window.BoxmetaExport.lastError()||"Could not create export file.");
-      const bytes=new Uint8Array(await outputBlob.arrayBuffer()),size=192*1024;
-      for(let i=0;i<bytes.length;i+=size){
-        const piece=bytes.subarray(i,Math.min(i+size,bytes.length));
+      const size=192*1024;
+      for(let i=0;i<outputBlob.size;i+=size){
+        const piece=new Uint8Array(await outputBlob.slice(i,Math.min(i+size,outputBlob.size)).arrayBuffer());
         let binary="";for(let j=0;j<piece.length;j++)binary+=String.fromCharCode(piece[j]);
         if(!window.BoxmetaExport.appendBase64(btoa(binary)))throw new Error(window.BoxmetaExport.lastError()||"Could not write export chunk.");
-        $("saveStatus").textContent="Preparing export "+mb(Math.min(i+size,bytes.length))+" / "+mb(bytes.length);
+        $("saveStatus").textContent="Preparing export "+mb(Math.min(i+size,outputBlob.size))+" / "+mb(outputBlob.size);
         await new Promise(resolve=>setTimeout(resolve,0));
       }
       if(!window.BoxmetaExport.finishExport())throw new Error(window.BoxmetaExport.lastError()||"Could not finish export.");
