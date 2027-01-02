@@ -169,6 +169,12 @@ export async function prepareImage(source) {
   return { rgb: pilResize(px, s, s, W, H), size: [w, h] };
 }
 
+function tagWebGpuExecutionError(error) {
+  const tagged = error instanceof Error ? error : new Error(String(error));
+  tagged.drishyaWebGpuError = true;
+  return tagged;
+}
+
 export class DrishyaWeb {
   constructor(base = DEFAULT_BASE, { forceWasm = false } = {}) {
     this.base = base.endsWith("/") ? base : base + "/"; this.stats = {}; this.forceWasm = forceWasm;
@@ -268,7 +274,13 @@ export class DrishyaWeb {
   // 256x256 RGB (Uint8Array) -> first-frame latent (48*1*16*16 floats, Drishya's normalised space)
   async encodeImage(rgb) {
     await this.loadEncoder();
-    const out = await this.enc.run({ image: new ort.Tensor("float32", Float32Array.from(rgb), [H, W, 3]) });
+    let out;
+    try {
+      out = await this.enc.run({ image: new ort.Tensor("float32", Float32Array.from(rgb), [H, W, 3]) });
+    } catch (error) {
+      if (this.webgpu) throw tagWebGpuExecutionError(error);
+      throw error;
+    }
     const f = out.first.data;
     return f instanceof Float32Array ? f : Float32Array.from(f);
   }
@@ -306,10 +318,16 @@ export class DrishyaWeb {
     for (let i = 0; i < steps; i++) {
       const s0 = performance.now();
       pin(x);
-      const out = await this.dit.run({
-        x: new ort.Tensor("float32", x, [1, C, T, S, S]), t: new ort.Tensor("float32", Float32Array.of(ts[i]), [1]),
-        txt: txtT, mask: maskT, cfg: cfgT, cond: condT,
-      });
+      let out;
+      try {
+        out = await this.dit.run({
+          x: new ort.Tensor("float32", x, [1, C, T, S, S]), t: new ort.Tensor("float32", Float32Array.of(ts[i]), [1]),
+          txt: txtT, mask: maskT, cfg: cfgT, cond: condT,
+        });
+      } catch (error) {
+        if (this.webgpu) throw tagWebGpuExecutionError(error);
+        throw error;
+      }
       const v = out.v.data, dt = ts[i + 1] - ts[i];
       for (let j = 0; j < N; j++) x[j] = x[j] + dt * v[j];
       stepMs.push(performance.now() - s0);
@@ -370,20 +388,28 @@ export function recordWebM(frames, fps = 8) {
 
 // Generate the planned two-second scenes as one streamed WebM. Later scenes use the
 // previous segment's final RGB frame as Drishya's image-to-video conditioning frame.
-export async function generateSequenceWebM(drishya, scenes, {
-  steps = 10, seed = 42, signal = null, onProgress = () => {}, onScene = () => {},
-  onStep = () => {}, fps = 8,
-} = {}) {
-  if (!Array.isArray(scenes) || scenes.length === 0) throw new Error("No planned scenes were supplied.");
-  if (typeof MediaRecorder === "undefined") throw new Error("MediaRecorder is unavailable in this WebView.");
+// Store each generated frame as a small WebP blob, then encode the final timeline.
+// This keeps model inference time out of the video timestamps and avoids retaining
+// hundreds of full-resolution ImageData objects for long videos.
+async function frameToWebp(imageData, canvas, context) {
+  context.putImageData(imageData, 0, 0);
+  const webp = await new Promise((resolve) => canvas.toBlob(resolve, "image/webp", 0.82));
+  if (webp) return webp;
+  const png = await new Promise((resolve) => canvas.toBlob(resolve, "image/png"));
+  if (!png) throw new Error("The browser could not encode a generated frame.");
+  return png;
+}
+
+export async function recordWebMFromBlobs(frameBlobs, fps = 8, { signal = null, onProgress = () => {} } = {}) {
+  if (!Array.isArray(frameBlobs) || frameBlobs.length === 0) throw new Error("There are no generated frames to assemble.");
   const canvas = document.createElement("canvas");
   canvas.width = W; canvas.height = H;
   const context = canvas.getContext("2d");
-  if (!context) throw new Error("Could not create the video canvas.");
+  if (!context) throw new Error("Could not create the video assembly canvas.");
   const stream = canvas.captureStream(0);
   const track = stream.getVideoTracks()[0];
   if (!track || typeof track.requestFrame !== "function") {
-    throw new Error("This WebView cannot manually timestamp video frames; update Android System WebView.");
+    throw new Error("This WebView cannot timestamp assembled video frames; update Android System WebView.");
   }
   const mimeType = ["video/webm;codecs=vp9", "video/webm;codecs=vp8", "video/webm"]
     .find((type) => MediaRecorder.isTypeSupported(type));
@@ -396,59 +422,113 @@ export async function generateSequenceWebM(drishya, scenes, {
     recorder.onstop = () => resolve(new Blob(chunks, { type: mimeType }));
   });
   const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-  let previousFrame = null;
-  let completedFrames = 0;
-  let generatedMs = 0;
-  const totalFrames = scenes.reduce((sum, scene, index) => sum + Math.ceil(Number(scene.durationSeconds || 2) * fps) + 1 - (index > 0 ? 1 : 0), 0);
-  recorder.start(1000);
   try {
-    for (let index = 0; index < scenes.length; index++) {
+    recorder.start(1000);
+    for (let index = 0; index < frameBlobs.length; index++) {
       if (signal?.aborted) throw new DOMException("Generation cancelled.", "AbortError");
-      const scene = scenes[index];
-      const started = performance.now();
-      const generationOptions = {
-        steps, seed: (seed + index) >>> 0, image: previousFrame,
-        onStep: (step, count, stepMs) => {
-          if (signal?.aborted) throw new DOMException("Generation cancelled.", "AbortError");
-          onStep(index, step, count, stepMs);
-        },
-      };
-      let result;
+      const bitmap = await createImageBitmap(frameBlobs[index]);
       try {
-        result = await drishya.generate(String(scene.prompt || ""), generationOptions);
-      } catch (error) {
-        if (!drishya.webgpu || signal?.aborted) throw error;
-        onScene(index + 1, scenes.length, { error: String(error?.message || error) }, "Switching to WASM fallback");
-        await drishya.switchToWasmFallback();
-        result = await drishya.generate(String(scene.prompt || ""), generationOptions);
+        context.drawImage(bitmap, 0, 0, W, H);
+      } finally {
+        bitmap.close?.();
       }
-      generatedMs += performance.now() - started;
-      const rgb = result.frames;
-      const segmentFrameCount = Math.min(FRAMES, Math.ceil(Number(scene.durationSeconds || 2) * fps) + 1);
-      const lastFrameOffset = (segmentFrameCount - 1) * H * W * 3;
-      previousFrame = rgb.slice(lastFrameOffset, lastFrameOffset + H * W * 3);
-      const frameImages = markedFrames(rgb);
-      // The next segment's conditioned first frame is identical to this segment's last
-      // frame, so omit frame zero after the first segment to avoid a duplicated pause.
-      const firstFrame = index === 0 ? 0 : 1;
-      for (let frame = firstFrame; frame < segmentFrameCount; frame++) {
-        if (signal?.aborted) throw new DOMException("Generation cancelled.", "AbortError");
-        context.putImageData(frameImages[frame], 0, 0);
-        track.requestFrame();
-        await wait(1000 / fps);
-        completedFrames++;
-        onProgress(completedFrames, totalFrames, index);
-      }
-      onScene(index + 1, scenes.length, result.timings, drishya.stats.backend);
+      track.requestFrame();
+      onProgress(index + 1, frameBlobs.length);
+      await wait(1000 / fps);
     }
     recorder.stop();
-    const blob = await stopped;
-    return { blob, backend: drishya.stats.backend, generatedMs, frames: completedFrames, mimeType };
+    return { blob: await stopped, mimeType };
   } catch (error) {
     if (recorder.state !== "inactive") recorder.stop();
     try { await stopped; } catch {}
     throw error;
   } finally {
-    for (const track of stream.getTracks()) track.stop();
+    for (const item of stream.getTracks()) item.stop();
   }
+}
+
+// Generate sequential two-second scenes. The previous segment's final RGB frame
+// conditions the next segment, while the final WebM is assembled on a clean
+// fixed-rate timeline after inference has finished (no multi-minute gaps).
+export async function generateSequenceWebM(drishya, scenes, {
+  steps = 10, seed = 42, signal = null, onProgress = () => {}, onScene = () => {},
+  onStep = () => {}, onAssemble = () => {}, fps = 8,
+} = {}) {
+  if (!Array.isArray(scenes) || scenes.length === 0) throw new Error("No planned scenes were supplied.");
+  if (typeof MediaRecorder === "undefined") throw new Error("MediaRecorder is unavailable in this WebView.");
+
+  const frameCanvas = document.createElement("canvas");
+  frameCanvas.width = W; frameCanvas.height = H;
+  const frameContext = frameCanvas.getContext("2d");
+  if (!frameContext) throw new Error("Could not create the frame encoder canvas.");
+
+  const sceneFrameCounts = scenes.map((scene) =>
+    Math.min(FRAMES, Math.ceil(Number(scene.durationSeconds || 2) * fps) + 1));
+  const totalFrames = sceneFrameCounts.reduce((sum, count, index) => sum + count - (index > 0 ? 1 : 0), 0);
+  const frameBlobs = [];
+  let previousFrame = null;
+  let completedFrames = 0;
+  let generatedMs = 0;
+
+  for (let index = 0; index < scenes.length; index++) {
+    if (signal?.aborted) throw new DOMException("Generation cancelled.", "AbortError");
+    const scene = scenes[index];
+    const started = performance.now();
+    const generationOptions = {
+      steps,
+      seed: (seed + index) >>> 0,
+      image: previousFrame,
+      onStep: (step, count, stepMs) => {
+        if (signal?.aborted) throw new DOMException("Generation cancelled.", "AbortError");
+        onStep(index, step, count, stepMs);
+      },
+    };
+
+    let result;
+    try {
+      result = await drishya.generate(String(scene.prompt || ""), generationOptions);
+    } catch (error) {
+      if (!drishya.webgpu || !error?.drishyaWebGpuError || signal?.aborted) throw error;
+      onScene(index + 1, scenes.length, { error: String(error?.message || error) }, "Switching to WASM fallback");
+      await drishya.switchToWasmFallback();
+      result = await drishya.generate(String(scene.prompt || ""), generationOptions);
+    }
+    generatedMs += performance.now() - started;
+
+    const rgb = result.frames;
+    if (!(rgb instanceof Uint8Array) || rgb.length < FRAMES * H * W * 3) {
+      throw new Error("Drishya returned an incomplete frame buffer.");
+    }
+    // The full final frame is the continuation image even when the last requested
+    // segment is shorter than two seconds.
+    const lastFrameOffset = (FRAMES - 1) * H * W * 3;
+    previousFrame = rgb.slice(lastFrameOffset, lastFrameOffset + H * W * 3);
+
+    const frameImages = markedFrames(rgb);
+    const firstFrame = index === 0 ? 0 : 1; // avoid duplicating the conditioned boundary frame
+    const endFrame = sceneFrameCounts[index];
+    for (let frame = firstFrame; frame < endFrame; frame++) {
+      if (signal?.aborted) throw new DOMException("Generation cancelled.", "AbortError");
+      frameBlobs.push(await frameToWebp(frameImages[frame], frameCanvas, frameContext));
+      completedFrames++;
+      onProgress(completedFrames, totalFrames, index, "frame-cache");
+    }
+    frameImages.length = 0;
+    onScene(index + 1, scenes.length, result.timings, drishya.stats.backend);
+    result = null;
+  }
+
+  if (signal?.aborted) throw new DOMException("Generation cancelled.", "AbortError");
+  onAssemble(frameBlobs.length);
+  const assembled = await recordWebMFromBlobs(frameBlobs, fps, {
+    signal,
+    onProgress: (done, total) => onProgress(done, total, scenes.length - 1, "assemble"),
+  });
+  return {
+    blob: assembled.blob,
+    backend: drishya.stats.backend,
+    generatedMs,
+    frames: frameBlobs.length,
+    mimeType: assembled.mimeType,
+  };
 }
