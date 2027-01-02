@@ -356,11 +356,8 @@ private fun ContextWindowIndicator(model: Model, viewModel: LlmChatViewModelBase
 
   val fraction = (contextTokens.toFloat() / threshold.coerceAtLeast(1)).coerceIn(0f, 1f)
   val thresholdReached = contextTokens >= threshold
-  val color = when {
-    thresholdReached -> MaterialTheme.colorScheme.error
-    fraction >= 0.75f -> MaterialTheme.colorScheme.tertiary
-    else -> MaterialTheme.colorScheme.primary
-  }
+  val color = if (thresholdReached) MaterialTheme.colorScheme.error
+    else MaterialTheme.colorScheme.primary
 
   Column(
     modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
@@ -422,6 +419,13 @@ private fun ContextWindowIndicator(model: Model, viewModel: LlmChatViewModelBase
       ) {
         Text(if (isCompacting) "Compacting…" else "Compact now")
       }
+    }
+    if (thresholdReached) {
+      Text(
+        "Threshold reached — automatic compaction runs before the next response.",
+        style = MaterialTheme.typography.labelSmall,
+        color = MaterialTheme.colorScheme.error,
+      )
     }
     if (compactionStatus.isNotBlank()) {
       Text(
