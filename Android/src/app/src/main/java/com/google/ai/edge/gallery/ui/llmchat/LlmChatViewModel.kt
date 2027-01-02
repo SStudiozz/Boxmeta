@@ -40,6 +40,7 @@ import com.google.ai.edge.gallery.customtasks.agentchat.AgentWorkspaceArtifact
 import com.google.ai.edge.gallery.ui.common.chat.ChatMessageArtifact
 import com.google.ai.edge.gallery.ui.common.chat.ChatMessageAudioClip
 import com.google.ai.edge.gallery.ui.common.chat.ChatMessageError
+import com.google.ai.edge.gallery.ui.common.chat.InferenceDebugStats
 import com.google.ai.edge.gallery.ui.common.chat.ChatMessageLoading
 import com.google.ai.edge.gallery.ui.common.chat.ChatMessageText
 import com.google.ai.edge.gallery.ui.common.chat.ChatMessageThinking
