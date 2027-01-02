@@ -326,36 +326,45 @@ fun MessageInputText(
           }
         }
         if (selectedUris.isNotEmpty()) {
-          scope.launch(Dispatchers.IO) {
-            val loadedDocuments = mutableListOf<Pair<String, String>>()
-            var charactersUsed = 0
-            var failedCount = 0
-            for (uri in selectedUris.take(MAX_ATTACHED_DOCUMENTS)) {
-              val remaining = (MAX_ATTACHED_DOCUMENT_CHARS - charactersUsed).coerceAtLeast(0)
-              if (remaining == 0) break
-              val allowance = minOf(MAX_CHARS_PER_ATTACHED_DOCUMENT, remaining)
-              val document = runCatching { readDocumentContent(context, uri, allowance) }.getOrNull()
-              if (document == null) {
-                failedCount++
-              } else {
-                loadedDocuments.add(document)
-                charactersUsed += document.second.length
+          val existingDocuments = pendingDocuments
+          val availableSlots = (MAX_ATTACHED_DOCUMENTS - existingDocuments.size).coerceAtLeast(0)
+          val existingCharacters = existingDocuments.sumOf { it.second.length }
+          if (availableSlots == 0 || existingCharacters >= MAX_ATTACHED_DOCUMENT_CHARS) {
+            documentStatus = "The per-message limit is ${MAX_ATTACHED_DOCUMENTS} documents and ${MAX_ATTACHED_DOCUMENT_CHARS} characters."
+          } else {
+            scope.launch(Dispatchers.IO) {
+              val loadedDocuments = mutableListOf<Pair<String, String>>()
+              var charactersUsed = existingCharacters
+              var failedCount = 0
+              val urisToRead = selectedUris.take(availableSlots)
+              for (uri in urisToRead) {
+                val remaining = (MAX_ATTACHED_DOCUMENT_CHARS - charactersUsed).coerceAtLeast(0)
+                if (remaining == 0) break
+                val allowance = minOf(MAX_CHARS_PER_ATTACHED_DOCUMENT, remaining)
+                val document = runCatching { readDocumentContent(context, uri, allowance) }.getOrNull()
+                if (document == null) {
+                  failedCount++
+                } else {
+                  loadedDocuments.add(document)
+                  charactersUsed += document.second.length
+                }
               }
-            }
-            withContext(Dispatchers.Main) {
-              pendingDocuments = loadedDocuments
-              documentStatus = when {
-                loadedDocuments.isEmpty() ->
-                  "Could not read the selected document. Choose a readable text file."
-                failedCount > 0 ->
-                  "Attached ${loadedDocuments.size} document(s); ${failedCount} could not be read."
-                selectedUris.size > MAX_ATTACHED_DOCUMENTS ->
-                  "Attached the first ${MAX_ATTACHED_DOCUMENTS} documents. The per-message limit is ${MAX_ATTACHED_DOCUMENTS}."
-                charactersUsed >= MAX_ATTACHED_DOCUMENT_CHARS ->
-                  "Document text was capped at ${MAX_ATTACHED_DOCUMENT_CHARS} characters total."
-                loadedDocuments.any { it.second.contains("[Content truncated") } ->
-                  "One or more documents were truncated to fit the attachment limit."
-                else -> ""
+              val combinedDocuments = existingDocuments + loadedDocuments
+              withContext(Dispatchers.Main) {
+                pendingDocuments = combinedDocuments
+                documentStatus = when {
+                  combinedDocuments.isEmpty() ->
+                    "Could not read the selected document. Choose a readable text file."
+                  selectedUris.size > availableSlots ->
+                    "Added up to the remaining ${availableSlots} document slot(s). The per-message limit is ${MAX_ATTACHED_DOCUMENTS}."
+                  failedCount > 0 ->
+                    "Attached ${combinedDocuments.size} document(s); ${failedCount} could not be read."
+                  charactersUsed >= MAX_ATTACHED_DOCUMENT_CHARS ->
+                    "Document text reached the ${MAX_ATTACHED_DOCUMENT_CHARS}-character combined limit."
+                  combinedDocuments.any { it.second.contains("[Content truncated") } ->
+                    "One or more documents were truncated to fit the attachment limit."
+                  else -> ""
+                }
               }
             }
           }
