@@ -25,7 +25,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
-import com.google.ai.edge.gallery.common.LOCAL_URL_BASE
 import com.google.ai.edge.gallery.ui.common.BaseGalleryWebViewClient
 import com.google.ai.edge.gallery.ui.common.GalleryWebView
 import com.google.gson.Gson
@@ -153,6 +152,11 @@ fun DrishyaVideoGeneratorScreen(
   }
   val webClient = remember(context, scenesJson) {
     object : BaseGalleryWebViewClient(context) {
+      override fun shouldOverrideUrlLoading(view: WebView?, request: android.webkit.WebResourceRequest?): Boolean {
+        val url = request?.url ?: return true
+        return url.host != "appassets.androidplatform.net" || url.path != "/assets/videogen/index.html"
+      }
+
       override fun onPageFinished(view: WebView?, url: String?) {
         super.onPageFinished(view, url)
         if (view != null && url?.startsWith(VIDEO_ASSET_URL) == true) {
