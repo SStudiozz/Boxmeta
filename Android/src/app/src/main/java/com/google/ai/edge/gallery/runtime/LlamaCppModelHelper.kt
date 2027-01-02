@@ -67,23 +67,14 @@ object LlamaCppModelHelper : LlmModelHelper {
         val temperature = model.getFloatConfigValue(
             key = ConfigKeys.TEMPERATURE, defaultValue = DEFAULT_TEMPERATURE
         )
-        val maxBatchSize = model.getIntConfigValue(
-            key = ConfigKeys.MAX_BATCH_SIZE, defaultValue = 256
-        ).coerceIn(32, 4096)
+        val runtimeSettings = GgufRuntimeSettingsStore.read(context)
+        val maxBatchSize = runtimeSettings.maxBatchSize.coerceIn(32, 4096)
         // UI sentinel 99 maps to llama.cpp's -1 ("all available model layers").
-        val gpuLayerSetting = model.getIntConfigValue(
-            key = ConfigKeys.GPU_LAYERS, defaultValue = 99
-        ).coerceIn(0, 99)
+        val gpuLayerSetting = runtimeSettings.gpuLayers.coerceIn(0, 99)
         val numGpuLayers = if (gpuLayerSetting == 99) -1 else gpuLayerSetting
         val availableThreads = Runtime.getRuntime().availableProcessors().coerceIn(1, 8)
-        val numThreads = model.getIntConfigValue(
-            key = ConfigKeys.CPU_THREADS,
-            defaultValue = CpuThreadDefaults.performanceThreads(),
-        ).coerceIn(1, availableThreads)
-        val numThreadsBatch = model.getIntConfigValue(
-            key = ConfigKeys.CPU_THREADS_BATCH,
-            defaultValue = CpuThreadDefaults.batchThreads(),
-        ).coerceIn(1, availableThreads)
+        val numThreads = runtimeSettings.cpuThreads.coerceIn(1, availableThreads)
+        val numThreadsBatch = runtimeSettings.cpuThreadsBatch.coerceIn(1, availableThreads)
 
         val modelPath = model.getPath(context = context)
         val cacheEnabled = KvCacheManager.isEnabled(context)
@@ -97,10 +88,13 @@ object LlamaCppModelHelper : LlmModelHelper {
             temperature = temperature,
             topP = topP,
             topK = topK,
+            contextSize = runtimeSettings.contextSize.takeIf { it > 0 }?.toLong(),
             maxBatchSize = maxBatchSize,
             numGpuLayers = numGpuLayers,
             numThreads = numThreads,
             numThreadsBatch = numThreadsBatch,
+            useMmap = runtimeSettings.useMmap,
+            useMlock = runtimeSettings.useMlock,
             cacheDirectory = if (cacheEnabled) persistentCacheDirectory.absolutePath else null,
             persistentCacheNamespace = modelCacheKey,
         )
