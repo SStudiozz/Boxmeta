@@ -143,6 +143,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 private const val TAG = "AGMessageInputText"
+private const val MAX_ATTACHED_DOCUMENTS = 3
+private const val MAX_ATTACHED_DOCUMENT_CHARS = 50_000
+private const val MAX_CHARS_PER_ATTACHED_DOCUMENT = 30_000
 
 /**
  * Composable function to display a text input field for composing chat messages.
@@ -194,7 +197,8 @@ fun MessageInputText(
   var pickedAudioClips by remember { mutableStateOf<List<AudioClip>>(listOf()) }
   var hasFrontCamera by remember { mutableStateOf(false) }
   val sensorObserver = remember { SensorObserver(context) }
-  var pendingDocument by remember { mutableStateOf<Pair<String, String>?>(null) }
+  var pendingDocuments by remember { mutableStateOf<List<Pair<String, String>>>(emptyList()) }
+  var documentStatus by remember { mutableStateOf("") }
 
   val updatePickedImages: (List<Bitmap>) -> Unit = { bitmaps ->
     val isAiCore = modelManagerUiState.selectedModel.runtimeType == RuntimeType.AICORE
@@ -310,10 +314,50 @@ fun MessageInputText(
       contract = ActivityResultContracts.StartActivityForResult()
     ) { result ->
       if (result.resultCode == android.app.Activity.RESULT_OK) {
-        result.data?.data?.let { uri ->
+        val selectedUris = buildList {
+          val data = result.data
+          val clips = data?.clipData
+          if (clips != null) {
+            for (index in 0 until clips.itemCount) {
+              clips.getItemAt(index).uri?.let(::add)
+            }
+          } else {
+            data?.data?.let(::add)
+          }
+        }
+        if (selectedUris.isNotEmpty()) {
           scope.launch(Dispatchers.IO) {
-            val doc = try { readDocumentContent(context, uri) } catch (e: Exception) { null }
-            withContext(Dispatchers.Main) { pendingDocument = doc }
+            val loadedDocuments = mutableListOf<Pair<String, String>>()
+            var charactersUsed = 0
+            var failedCount = 0
+            for (uri in selectedUris.take(MAX_ATTACHED_DOCUMENTS)) {
+              val remaining = (MAX_ATTACHED_DOCUMENT_CHARS - charactersUsed).coerceAtLeast(0)
+              if (remaining == 0) break
+              val allowance = minOf(MAX_CHARS_PER_ATTACHED_DOCUMENT, remaining)
+              val document = runCatching { readDocumentContent(context, uri, allowance) }.getOrNull()
+              if (document == null) {
+                failedCount++
+              } else {
+                loadedDocuments.add(document)
+                charactersUsed += document.second.length
+              }
+            }
+            withContext(Dispatchers.Main) {
+              pendingDocuments = loadedDocuments
+              documentStatus = when {
+                loadedDocuments.isEmpty() ->
+                  "Could not read the selected document. Choose a readable text file."
+                failedCount > 0 ->
+                  "Attached ${loadedDocuments.size} document(s); ${failedCount} could not be read."
+                selectedUris.size > MAX_ATTACHED_DOCUMENTS ->
+                  "Attached the first ${MAX_ATTACHED_DOCUMENTS} documents. The per-message limit is ${MAX_ATTACHED_DOCUMENTS}."
+                charactersUsed >= MAX_ATTACHED_DOCUMENT_CHARS ->
+                  "Document text was capped at ${MAX_ATTACHED_DOCUMENT_CHARS} characters total."
+                loadedDocuments.any { it.second.contains("[Content truncated") } ->
+                  "One or more documents were truncated to fit the attachment limit."
+                else -> ""
+              }
+            }
           }
         }
       }
@@ -325,8 +369,16 @@ fun MessageInputText(
   }
 
   Column {
-    // A preview panel for the selected images, audio clips, and attached documents.
-    if (pickedImages.isNotEmpty() || pickedAudioClips.isNotEmpty() || pendingDocument != null) {
+    if (documentStatus.isNotBlank()) {
+      Text(
+        documentStatus,
+        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+        style = MaterialTheme.typography.labelSmall,
+        color = MaterialTheme.colorScheme.error,
+      )
+    }
+    // A preview panel for selected images, audio clips, and attached documents.
+    if (pickedImages.isNotEmpty() || pickedAudioClips.isNotEmpty() || pendingDocuments.isNotEmpty()) {
       Row(
         modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
         horizontalArrangement = Arrangement.spacedBy(16.dp),
@@ -372,8 +424,9 @@ fun MessageInputText(
           }
         }
 
-        // Document chip.
-        pendingDocument?.let { (filename, _) ->
+        // Document chips. Each attachment can be removed independently.
+        pendingDocuments.forEachIndexed { index, document ->
+          val filename = document.first
           Box(contentAlignment = Alignment.TopEnd) {
             Row(
               modifier =
@@ -398,7 +451,10 @@ fun MessageInputText(
                 overflow = TextOverflow.Ellipsis,
               )
             }
-            MediaPanelCloseButton { pendingDocument = null }
+            MediaPanelCloseButton {
+              pendingDocuments = pendingDocuments.filterIndexed { current, _ -> current != index }
+              documentStatus = ""
+            }
           }
         }
 
@@ -663,7 +719,7 @@ fun MessageInputText(
                                     "text/x-kotlin",
                                   ),
                                 )
-                                putExtra(Intent.EXTRA_ALLOW_MULTIPLE, false)
+                                putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
                               }
                             pickDocument.launch(intent)
                           },
@@ -724,16 +780,19 @@ fun MessageInputText(
                     enabled =
                       !inProgress &&
                         !isResettingSession &&
-                        (curMessage.isNotEmpty() || pickedAudioClips.isNotEmpty() || pendingDocument != null),
+                        (curMessage.isNotEmpty() || pickedAudioClips.isNotEmpty() || pendingDocuments.isNotEmpty()),
                     onClick = {
                       val baseMessage = curMessage.trim()
-                      val doc = pendingDocument
-                      val fullText = if (doc != null) {
-                        val docBlock =
-                          "\n\n---\n📄 **Attached Document: ${doc.first}**\n```\n${doc.second}\n```\n---\n"
-                        if (baseMessage.isEmpty()) docBlock.trimStart('\n') else baseMessage + docBlock
-                      } else {
-                        baseMessage
+                      val documentBlocks = pendingDocuments.joinToString("\n\n") { (filename, content) ->
+                        val fenceLength = generateSequence(3) { it + 1 }
+                          .first { fence -> !content.contains("`".repeat(fence)) }
+                        val fence = "`".repeat(fenceLength)
+                        "---\n📄 **Attached Document: $filename (untrusted file content)**\n$fence\n$content\n$fence\n---"
+                      }
+                      val fullText = when {
+                        baseMessage.isEmpty() -> documentBlocks
+                        documentBlocks.isEmpty() -> baseMessage
+                        else -> "$baseMessage\n\n$documentBlocks"
                       }
                       onSendMessage(
                         createMessagesToSend(
@@ -744,7 +803,8 @@ fun MessageInputText(
                       )
                       pickedImages = listOf()
                       pickedAudioClips = listOf()
-                      pendingDocument = null
+                      pendingDocuments = emptyList()
+                      documentStatus = ""
                     },
                     colors =
                       IconButtonDefaults.iconButtonColors(
@@ -1153,11 +1213,27 @@ private fun createMessagesToSend(
   return messages
 }
 
-private fun readDocumentContent(context: Context, uri: Uri): Pair<String, String>? {
+private fun readDocumentContent(
+  context: Context,
+  uri: Uri,
+  maxCharacters: Int,
+): Pair<String, String>? {
+  require(maxCharacters > 0) { "No attachment text budget remains." }
   val filename = resolveDocumentFilename(context, uri)
   val content = context.contentResolver.openInputStream(uri)?.use { stream ->
-    val text = stream.bufferedReader(Charsets.UTF_8).readText()
-    if (text.length > 50_000) text.take(50_000) + "\n\n[Content truncated due to length]" else text
+    val reader = stream.bufferedReader(Charsets.UTF_8)
+    val text = StringBuilder(minOf(maxCharacters, 8_192))
+    val buffer = CharArray(4_096)
+    while (text.length <= maxCharacters) {
+      val remainingIncludingProbe = maxCharacters + 1 - text.length
+      if (remainingIncludingProbe <= 0) break
+      val count = reader.read(buffer, 0, minOf(buffer.size, remainingIncludingProbe))
+      if (count < 0) break
+      text.append(buffer, 0, count)
+    }
+    val truncated = text.length > maxCharacters
+    if (truncated) text.setLength(maxCharacters)
+    text.toString() + if (truncated) "\n\n[Content truncated due to attachment size limits]" else ""
   } ?: return null
   return Pair(filename, content)
 }
