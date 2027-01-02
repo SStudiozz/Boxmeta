@@ -519,6 +519,7 @@ open class LlmChatViewModelBase() : ChatViewModel() {
       // Run CCE only after the user-selected token threshold is reached. The count
       // includes the pending query so compaction occurs before an oversized prefill.
       var inferenceInput = input
+      var cceDurationMs = 0L
       if (priorHistory.isNotEmpty()) {
         try {
           val threshold = CceSettings.getTokenThreshold(GalleryApplication.appContext)
@@ -528,7 +529,8 @@ open class LlmChatViewModelBase() : ChatViewModel() {
             val compactedJson = CceCompactor.compact(
               GalleryApplication.appContext, cacheHistoryJson, input, threshold
             )
-            Log.d(TAG, "[perf] CCE compaction: ${System.currentTimeMillis() - cceStartedAt}ms")
+            cceDurationMs = System.currentTimeMillis() - cceStartedAt
+            Log.d(TAG, "[perf] CCE compaction: ${cceDurationMs}ms")
             if (JSONArray(compactedJson).toString() != JSONArray(cacheHistoryJson).toString()) {
               cacheHistoryJson = compactedJson
               applyCompactedHistory(model, compactedJson, trailingUserText = input)
@@ -582,6 +584,8 @@ open class LlmChatViewModelBase() : ChatViewModel() {
 
       var firstRun = true
       val start = System.currentTimeMillis()
+      var firstCallbackAt = 0L
+      val preparationDurationMs = start - preparationStartedAt
 
       try {
         val resultListener: (String, Boolean, String?) -> Unit =
@@ -671,7 +675,8 @@ open class LlmChatViewModelBase() : ChatViewModel() {
               }
 
               if (firstRun) {
-                Log.d(TAG, "[perf] time to first callback: ${System.currentTimeMillis() - start}ms")
+                firstCallbackAt = System.currentTimeMillis()
+                Log.d(TAG, "[perf] time to first callback: ${firstCallbackAt - start}ms")
                 firstRun = false
                 setPreparing(false)
                 onFirstToken(model)
@@ -705,6 +710,51 @@ open class LlmChatViewModelBase() : ChatViewModel() {
                 val assistantMsg = getLastMessageWithTypeAndSide(model, ChatMessageType.TEXT, ChatSide.AGENT)
                 if (assistantMsg is ChatMessageText && assistantMsg.content.isNotEmpty()) {
                   persistAssistantMessage(model, assistantMsg.content, assistantMsg.latencyMs.toLong())
+                  val completedText = assistantMsg.content
+                  val completedAt = System.currentTimeMillis()
+                  val timeToFirstTokenMs = (firstCallbackAt.takeIf { it > 0L } ?: completedAt) - start
+                  val totalInferenceMs = completedAt - start
+                  val generationMs = (totalInferenceMs - timeToFirstTokenMs).coerceAtLeast(0L)
+                  // Token counting happens after decoding so diagnostics never compete with generation.
+                  viewModelScope.launch(Dispatchers.Default) {
+                    val promptTokens = runCatching {
+                      CceCompactor.countTokens(
+                        GalleryApplication.appContext,
+                        cacheHistoryJson,
+                        inferenceInput,
+                      )
+                    }.getOrDefault(-1)
+                    val outputTokens = runCatching {
+                      val responseJson = JSONArray().put(
+                        JSONObject().put("role", "assistant").put("content", completedText)
+                      ).toString()
+                      CceCompactor.countTokens(GalleryApplication.appContext, responseJson)
+                    }.getOrDefault(-1)
+                    val promptTps = if (promptTokens >= 0 && timeToFirstTokenMs > 0L) {
+                      promptTokens * 1000.0 / timeToFirstTokenMs
+                    } else 0.0
+                    val generationTps = if (outputTokens >= 0 && generationMs > 0L) {
+                      outputTokens * 1000.0 / generationMs
+                    } else 0.0
+                    updateLastTextMessageDebugStats(
+                      model = model,
+                      expectedContent = completedText,
+                      debugStats = InferenceDebugStats(
+                        modelName = model.name,
+                        runtimeName = "${model.runtimeType} / ${model.runtimeHelper::class.simpleName ?: "runtime"}",
+                        accelerator = accelerator.ifBlank { "Runtime default" },
+                        promptTokens = promptTokens,
+                        outputTokens = outputTokens,
+                        timeToFirstTokenMs = timeToFirstTokenMs,
+                        totalInferenceMs = totalInferenceMs,
+                        generationMs = generationMs,
+                        preparationMs = preparationDurationMs,
+                        compactionMs = cceDurationMs,
+                        promptTokensPerSecond = promptTps,
+                        generationTokensPerSecond = generationTps,
+                      ),
+                    )
+                  }
                 }
               }
             }
