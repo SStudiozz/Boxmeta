@@ -27,7 +27,7 @@ fun InferenceDebugDialog(
   onCopy: (String) -> Unit,
 ) {
   val diagnostics = if (stats == null) {
-    "Inference diagnostics are not ready yet. Triple-tap this completed AI response again in a moment."
+    "Detailed TPS/token diagnostics were not captured for this response (for example, it may have been restored from saved history). The retained latency and character count are shown below."
   } else {
     buildString {
       appendLine("BOXMETA INFERENCE DIAGNOSTICS")
