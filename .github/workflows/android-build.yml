@@ -89,6 +89,9 @@ jobs:
       - name: Verify Canvas and WebGL backing-store render scaling
         run: node scripts/test_render_resolution.mjs
 
+      - name: Verify Drishya Tiny browser assets
+        run: node scripts/test_drishya_assets.mjs
+
       - name: Build MobileMoE ExecuTorch 1.6.0 ARM64 JNI runtime
         shell: bash
         run: |
