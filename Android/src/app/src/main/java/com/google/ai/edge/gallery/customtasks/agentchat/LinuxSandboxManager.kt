@@ -99,8 +99,8 @@ internal object LinuxSandboxManager {
     synchronized(commandLock) {
       require(content.isNotEmpty()) { "The generated file is empty." }
       require(content.size <= 512 * 1024) { "Generated SVG files are limited to 512 KiB." }
-      val raw = requestedPath.trim().replace('\\\\', '/')
-      require(raw.isNotEmpty() && !raw.contains('\\u0000')) { "Provide a workspace-relative path." }
+      val raw = requestedPath.trim().replace('\\', '/')
+      require(raw.isNotEmpty() && !raw.contains('\u0000')) { "Provide a workspace-relative path." }
       val relative = Paths.get(raw.removePrefix("/workspace/").removePrefix("./")).normalize()
       require(!relative.isAbsolute && relative.toString().isNotBlank() && !relative.startsWith("..")) {
         "The output path must stay inside /workspace."
