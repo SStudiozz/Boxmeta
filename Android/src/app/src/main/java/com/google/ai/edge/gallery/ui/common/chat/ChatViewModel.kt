@@ -185,6 +185,8 @@ abstract class ChatViewModel : ViewModel() {
             latencyMs = latencyMs,
             accelerator = lastMessage.accelerator,
             hideSenderLabel = lastMessage.hideSenderLabel,
+            data = lastMessage.data,
+            debugStats = lastMessage.debugStats,
           )
         newMessages.removeAt(newMessages.size - 1)
         newMessages.add(newLastMessage)
@@ -193,6 +195,36 @@ abstract class ChatViewModel : ViewModel() {
     newMessagesByModel[model.name] = newMessages
     val newUiState = _uiState.value.copy(messagesByModel = newMessagesByModel)
     _uiState.update { newUiState }
+  }
+
+  /** Attach completed inference diagnostics to the matching assistant response. */
+  fun updateLastTextMessageDebugStats(
+    model: Model,
+    expectedContent: String,
+    debugStats: InferenceDebugStats,
+  ) {
+    val newMessagesByModel = _uiState.value.messagesByModel.toMutableMap()
+    val newMessages = newMessagesByModel[model.name]?.toMutableList() ?: return
+    val index = newMessages.indexOfLast {
+      it is ChatMessageText &&
+        it.side == ChatSide.AGENT &&
+        it.content == expectedContent
+    }
+    if (index < 0) return
+    val oldMessage = newMessages[index] as ChatMessageText
+    newMessages[index] = ChatMessageText(
+      content = oldMessage.content,
+      side = oldMessage.side,
+      latencyMs = oldMessage.latencyMs,
+      isMarkdown = oldMessage.isMarkdown,
+      llmBenchmarkResult = oldMessage.llmBenchmarkResult,
+      accelerator = oldMessage.accelerator,
+      hideSenderLabel = oldMessage.hideSenderLabel,
+      data = oldMessage.data,
+      debugStats = debugStats,
+    )
+    newMessagesByModel[model.name] = newMessages
+    _uiState.update { it.copy(messagesByModel = newMessagesByModel) }
   }
 
   fun updateLastTextMessageLlmBenchmarkResult(
