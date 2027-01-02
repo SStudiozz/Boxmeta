@@ -245,6 +245,7 @@ open class LlmChatViewModelBase() : ChatViewModel() {
   ) {
     val accelerator = model.getStringConfigValue(key = ConfigKeys.ACCELERATOR, defaultValue = "")
     viewModelScope.launch(Dispatchers.Default) {
+      val preparationStartedAt = System.currentTimeMillis()
       setInProgress(true)
       setPreparing(true)
 
@@ -254,6 +255,7 @@ open class LlmChatViewModelBase() : ChatViewModel() {
       } else {
         currentConversationId
       }
+      Log.d(TAG, "[perf] user-turn persistence: ${System.currentTimeMillis() - preparationStartedAt}ms")
       val historyTexts = _uiState.value.messagesByModel[model.name]
         .orEmpty()
         .filterIsInstance<ChatMessageText>()
@@ -284,9 +286,11 @@ open class LlmChatViewModelBase() : ChatViewModel() {
           val threshold = CceSettings.getTokenThreshold(
             GalleryApplication.appContext, modelMaxTokens.takeIf { it > 0 }
           )
+          val cceStartedAt = System.currentTimeMillis()
           val compactedJson = CceCompactor.compact(
             GalleryApplication.appContext, cacheHistoryJson, input, threshold
           )
+          Log.d(TAG, "[perf] CCE compaction: ${System.currentTimeMillis() - cceStartedAt}ms")
           if (model.runtimeHelper === LlamaCppModelHelper) {
             cacheHistoryJson = compactedJson
           } else if (JSONArray(compactedJson).toString() != JSONArray(cacheHistoryJson).toString()) {
@@ -299,6 +303,7 @@ open class LlmChatViewModelBase() : ChatViewModel() {
               ?.optString("content")
               .orEmpty()
             val systemInstruction = compactedSystemPrompt.ifBlank { _currentSystemPrompt.value }
+            val resetStartedAt = System.currentTimeMillis()
             model.runtimeHelper.resetConversation(
               model = model,
               supportImage = images.isNotEmpty(),
@@ -306,6 +311,7 @@ open class LlmChatViewModelBase() : ChatViewModel() {
               systemInstruction = if (systemInstruction.isBlank()) null
                 else Contents.of(Content.Text(systemInstruction)),
             )
+            Log.d(TAG, "[perf] runtime reset after compaction: ${System.currentTimeMillis() - resetStartedAt}ms")
             Log.i(TAG, "CCE compacted ${model.name} history at $threshold tokens")
           }
         } catch (e: Exception) {
@@ -333,6 +339,7 @@ open class LlmChatViewModelBase() : ChatViewModel() {
       // The model-instance readiness gate above is authoritative; an unconditional
       // half-second sleep only delays every response after the model is already ready.
 
+      Log.d(TAG, "[perf] pre-inference preparation: ${System.currentTimeMillis() - preparationStartedAt}ms")
       // Run inference.
       val audioClips: MutableList<ByteArray> = mutableListOf()
       for (audioMessage in audioMessages) {
@@ -430,12 +437,14 @@ open class LlmChatViewModelBase() : ChatViewModel() {
               }
 
               if (firstRun) {
+                Log.d(TAG, "[perf] time to first callback: ${System.currentTimeMillis() - start}ms")
                 firstRun = false
                 setPreparing(false)
                 onFirstToken(model)
               }
 
               if (done) {
+                Log.d(TAG, "[perf] total inference callback duration: ${System.currentTimeMillis() - start}ms")
                 val finalLastMessage = getLastMessage(model = model)
                 if (finalLastMessage?.type == ChatMessageType.THINKING) {
                   val thinkingMsg = finalLastMessage as ChatMessageThinking
