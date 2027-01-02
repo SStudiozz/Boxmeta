@@ -1232,8 +1232,13 @@ private fun readDocumentContent(
       text.append(buffer, 0, count)
     }
     val truncated = text.length > maxCharacters
-    if (truncated) text.setLength(maxCharacters)
-    text.toString() + if (truncated) "\n\n[Content truncated due to attachment size limits]" else ""
+    if (!truncated) {
+      text.toString()
+    } else {
+      val marker = "\n\n[Content truncated due to attachment size limits]"
+      text.setLength((maxCharacters - marker.length).coerceAtLeast(0))
+      text.toString() + marker
+    }
   } ?: return null
   return Pair(filename, content)
 }
