@@ -1268,13 +1268,18 @@ constructor(
     val llmSupportTinyGarden = !isLlamaCppGguf && info.llmConfig.supportTinyGarden
     val llmSupportMobileActions = !isLlamaCppGguf && info.llmConfig.supportMobileActions
     val llmSupportThinking = !isLlamaCppGguf && info.llmConfig.supportThinking
+    // Imported GGUF files intentionally omit the LiteRT accelerator picker.
+    // createLlmChatConfigs still builds that config before the GGUF-specific controls
+    // are applied below, so give it a harmless CPU fallback rather than indexing
+    // an empty accelerator list. The picker is removed for GGUF immediately after.
+    val configAccelerators = accelerators.ifEmpty { listOf(Accelerator.CPU) }
     val configs: MutableList<Config> =
       createLlmChatConfigs(
           defaultMaxToken = llmMaxToken,
           defaultTopK = info.llmConfig.defaultTopk,
           defaultTopP = info.llmConfig.defaultTopp,
           defaultTemperature = info.llmConfig.defaultTemperature,
-          accelerators = accelerators,
+          accelerators = configAccelerators,
           supportThinking = llmSupportThinking,
         )
         .toMutableList()
