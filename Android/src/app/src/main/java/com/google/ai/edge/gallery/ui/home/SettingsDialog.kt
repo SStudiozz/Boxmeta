@@ -279,18 +279,25 @@ fun SettingsDialog(
               color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
 
-            Text("Vulkan GPU layers: ${if (ggufSettings.gpuLayers == 99) "All" else ggufSettings.gpuLayers}", style = MaterialTheme.typography.bodyMedium)
+            // A persisted 0 may come from the old CPU/GPU toggle; CPU-only is now
+            // controlled by the model-level Accelerator selector.
+            val configuredGpuLayers =
+              ggufSettings.gpuLayers.takeIf { it > 0 }?.coerceIn(1, 99) ?: 99
             Text(
-              "0 = CPU only · 1–98 = partial offload · 99 = all layers",
+              "Vulkan GPU layers: ${if (configuredGpuLayers == 99) "All" else configuredGpuLayers}",
+              style = MaterialTheme.typography.bodyMedium,
+            )
+            Text(
+              "1–98 = partial offload · 99 = all layers. Choose CPU in Model Settings for CPU-only.",
               style = MaterialTheme.typography.bodySmall,
               color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Slider(
-              value = ggufSettings.gpuLayers.toFloat(),
+              value = configuredGpuLayers.toFloat(),
               onValueChange = { ggufSettings = ggufSettings.copy(gpuLayers = it.roundToInt()) },
               onValueChangeFinished = { GgufRuntimeSettingsStore.save(context, ggufSettings) },
-              valueRange = 0f..99f,
-              steps = 98,
+              valueRange = 1f..99f,
+              steps = 97,
             )
 
             Text("Generation CPU threads: ${ggufSettings.cpuThreads}", style = MaterialTheme.typography.bodyMedium)

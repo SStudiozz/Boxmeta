@@ -77,7 +77,13 @@ object LlamaCppModelHelper : LlmModelHelper {
         // CPU explicitly disables offloading. GPU uses the advanced Vulkan layer setting.
         // UI sentinel 99 maps to llama.cpp's -1 ("all available model layers").
         val gpuLayerSetting =
-            if (accelerator == Accelerator.CPU.label) 0 else runtimeSettings.gpuLayers.coerceIn(0, 99)
+            if (accelerator == Accelerator.CPU.label) {
+                0
+            } else {
+                // A legacy value of 0 came from the old CPU/GPU quick toggle. If GPU is
+                // explicitly selected now, request all layers rather than silently using CPU.
+                runtimeSettings.gpuLayers.takeIf { it > 0 }?.coerceIn(1, 99) ?: 99
+            }
         val numGpuLayers = if (gpuLayerSetting == 99) -1 else gpuLayerSetting
         Log.i(TAG, "Accelerator=$accelerator, llama.cpp GPU layers=$numGpuLayers")
         val availableThreads = Runtime.getRuntime().availableProcessors().coerceIn(1, 8)
