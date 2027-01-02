@@ -69,6 +69,14 @@ fun InferenceDebugDialog(
           DiagnosticRow("Total inference", "${stats.totalInferenceMs} ms")
           DiagnosticRow("Preparation", "${stats.preparationMs} ms")
           DiagnosticRow("CCE compaction", "${stats.compactionMs} ms")
+          DiagnosticRow("Input characters", formatCount(stats.inputCharacters))
+          DiagnosticRow("Output characters", formatCount(stats.outputCharacters))
+          DiagnosticRow("Device", stats.deviceName)
+          DiagnosticRow("Android", stats.androidVersion)
+          DiagnosticRow(
+            "Available / total RAM",
+            "${stats.availableRamMb} / ${stats.totalRamMb} MB",
+          )
           Text(
             "Token counts use the CCE tokenizer. Prompt TPS is an estimate based on time to first callback, not a hardware prefill counter.",
             style = MaterialTheme.typography.bodySmall,
