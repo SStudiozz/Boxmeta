@@ -32,6 +32,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import com.google.ai.edge.gallery.data.BuiltInTaskId
 import com.google.ai.edge.gallery.ui.modelmanager.ModelInitializationStatusType
 import com.google.ai.edge.gallery.ui.modelmanager.ModelManagerViewModel
 
@@ -125,6 +126,8 @@ fun VideoPromptDirectorScreen(
           viewModel.createPlan(model)
         } else {
           val ownerTask = managerState.tasks.firstOrNull { task ->
+            task.id == BuiltInTaskId.LLM_CHAT && task.models.any { it.name == model.name }
+          } ?: managerState.tasks.firstOrNull { task ->
             task.models.any { it.name == model.name }
           }
           if (ownerTask != null) {
