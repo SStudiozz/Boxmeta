@@ -59,6 +59,14 @@ jobs:
           "$SDKMANAGER" --licenses < <(yes)
           "$SDKMANAGER" "platforms;android-36" "platforms;android-37.2" "build-tools;36.0.0" "ndk;27.2.12479018" "ndk;28.2.13676358" "cmake;3.22.1"
 
+      - name: Install host Vulkan shader compiler
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          sudo apt-get update
+          sudo apt-get install -y glslc
+          glslc --version
+
       - name: Set up Python 3.12 for ExecuTorch
         uses: actions/setup-python@v5
         with:
@@ -126,6 +134,14 @@ jobs:
           set -x
           chmod +x ./gradlew
           ./gradlew --no-daemon --stacktrace --info :app:testDebugUnitTest :app:assembleDebug
+
+      - name: Verify APK packages the Vulkan backend
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          APK="$(find Android/src/app/build/outputs/apk/debug -maxdepth 1 -type f -name '*.apk' -print -quit)"
+          test -n "$APK"
+          unzip -l "$APK" | grep -F 'lib/arm64-v8a/libggml-vulkan.so'
 
       - name: Upload debug APK
         uses: actions/upload-artifact@v4

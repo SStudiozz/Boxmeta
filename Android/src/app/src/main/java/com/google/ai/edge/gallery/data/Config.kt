@@ -47,6 +47,7 @@ data class ConfigKey(val id: String, val label: String)
 object ConfigKeys {
   val MAX_TOKENS = ConfigKey("max_tokens", "Max tokens")
   val MAX_BATCH_SIZE = ConfigKey("max_batch_size", "Maximum prompt batch size")
+  val GPU_LAYERS = ConfigKey("gpu_layers", "Vulkan GPU layers (99 = all)")
   val CPU_THREADS = ConfigKey("cpu_threads", "Generation CPU threads")
   val CPU_THREADS_BATCH = ConfigKey("cpu_threads_batch", "Prompt-processing CPU threads")
   val TOPK = ConfigKey("topk", "TopK")

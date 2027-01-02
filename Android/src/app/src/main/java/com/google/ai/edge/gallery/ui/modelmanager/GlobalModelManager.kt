@@ -119,6 +119,8 @@ fun GlobalModelManager(
   var showUnsupportedWebModelDialog by remember { mutableStateOf(false) }
   val selectedLocalModelFileUri = remember { mutableStateOf<Uri?>(null) }
   val selectedTokenizerFiles = remember { mutableStateOf<Map<String, Uri>>(emptyMap()) }
+  // Process standalone model files sequentially, retaining separate per-model config dialogs.
+  val pendingModelImports = remember { mutableStateListOf<Pair<Uri, Map<String, Uri>>>() }
   val selectedImportedModelInfo = remember { mutableStateOf<ImportedModel?>(null) }
   val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
   var showImportDialog by remember { mutableStateOf(false) }
@@ -143,6 +145,7 @@ fun GlobalModelManager(
   val filePickerLauncher =
     rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
       if (uris.isNotEmpty()) {
+        pendingModelImports.clear()
         val selectedEntries =
           uris.mapNotNull { uri -> getFileName(context = context, uri = uri)?.let { it to uri } }
         val modelEntries =
@@ -180,6 +183,17 @@ fun GlobalModelManager(
               requiredTokenizerFiles.associateWith { tokenizerEntries.getValue(it).single().second }
             showImportDialog = true
           }
+        } else if (
+          modelEntries.size > 1 &&
+            modelEntries.size == selectedEntries.size &&
+            modelEntries.none { it.first.endsWith(".pte", ignoreCase = true) }
+        ) {
+          selectedLocalModelFileUri.value = modelEntries.first().second
+          selectedTokenizerFiles.value = emptyMap()
+          pendingModelImports.addAll(
+            modelEntries.drop(1).map { it.second to emptyMap<String, Uri>() }
+          )
+          showImportDialog = true
         } else if (modelEntries.size == 1 && selectedEntries.size == 1) {
           selectedLocalModelFileUri.value = modelEntries.single().second
           selectedTokenizerFiles.value = emptyMap()
@@ -189,7 +203,7 @@ fun GlobalModelManager(
         } else {
           scope.launch {
             snackbarHostState.showSnackbar(
-              "Choose one model per import. For MobileMoE, select the .pte and all three tokenizer files together."
+              "For MobileMoE, select one .pte plus all three tokenizer files. Multiple standalone models can be selected together."
             )
           }
         }
@@ -466,7 +480,10 @@ fun GlobalModelManager(
           } else {
             emptyMap()
           },
-        onDismiss = { showImportDialog = false },
+        onDismiss = {
+          showImportDialog = false
+          pendingModelImports.clear()
+        },
         onDone = { rawInfo ->
           val info =
             if (rawInfo.fileName.endsWith(".pte", ignoreCase = true)) {
@@ -497,13 +514,24 @@ fun GlobalModelManager(
           uri = uri,
           info = info,
           tokenizerFiles = selectedTokenizerFiles.value,
-          onDismiss = { showImportingDialog = false },
+          onDismiss = {
+            showImportingDialog = false
+            pendingModelImports.clear()
+          },
           onDone = {
             viewModel.addImportedLlmModel(info = it)
             showImportingDialog = false
 
-            // Show a snack bar for successful import.
-            scope.launch { snackbarHostState.showSnackbar("Model imported successfully") }
+            if (pendingModelImports.isNotEmpty()) {
+              val nextImport = pendingModelImports.removeAt(0)
+              selectedLocalModelFileUri.value = nextImport.first
+              selectedTokenizerFiles.value = nextImport.second
+              selectedImportedModelInfo.value = null
+              showImportDialog = true
+            } else {
+              selectedImportedModelInfo.value = null
+              scope.launch { snackbarHostState.showSnackbar("Selected model imports completed") }
+            }
           },
         )
       }

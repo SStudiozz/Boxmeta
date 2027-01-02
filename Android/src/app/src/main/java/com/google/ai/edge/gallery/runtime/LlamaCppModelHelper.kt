@@ -70,6 +70,11 @@ object LlamaCppModelHelper : LlmModelHelper {
         val maxBatchSize = model.getIntConfigValue(
             key = ConfigKeys.MAX_BATCH_SIZE, defaultValue = 256
         ).coerceIn(32, 4096)
+        // UI sentinel 99 maps to llama.cpp's -1 ("all available model layers").
+        val gpuLayerSetting = model.getIntConfigValue(
+            key = ConfigKeys.GPU_LAYERS, defaultValue = 99
+        ).coerceIn(0, 99)
+        val numGpuLayers = if (gpuLayerSetting == 99) -1 else gpuLayerSetting
         val availableThreads = Runtime.getRuntime().availableProcessors().coerceIn(1, 8)
         val numThreads = model.getIntConfigValue(
             key = ConfigKeys.CPU_THREADS,
@@ -93,6 +98,7 @@ object LlamaCppModelHelper : LlmModelHelper {
             topP = topP,
             topK = topK,
             maxBatchSize = maxBatchSize,
+            numGpuLayers = numGpuLayers,
             numThreads = numThreads,
             numThreadsBatch = numThreadsBatch,
             cacheDirectory = if (cacheEnabled) persistentCacheDirectory.absolutePath else null,

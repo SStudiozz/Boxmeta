@@ -12,7 +12,7 @@ class LLMInference {
 public:
     void loadModel(const char *model_path, float minP, float temperature, float topP, int topK,
                    float repeatPenalty, bool storeChats, long contextSize, int maxBatchSize,
-                   const char *chatTemplate, int nThreads, int nThreadsBatch,
+                   int nGpuLayers, const char *chatTemplate, int nThreads, int nThreadsBatch,
                    bool useMmap, bool useMlock, const char *cacheDirectory);
     void addChatMessage(const char *message, const char *role);
     void setConversationState(const char *sessionId,

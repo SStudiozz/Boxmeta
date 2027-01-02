@@ -29,6 +29,8 @@ class SmolLM {
         val storeChats: Boolean = true,
         val contextSize: Long? = null,
         val maxBatchSize: Int = 256,
+        // Negative values request all available layers in llama.cpp.
+        val numGpuLayers: Int = -1,
         val chatTemplate: String? = null,
         val numThreads: Int = 2,
         val numThreadsBatch: Int = 6,
@@ -67,6 +69,7 @@ class SmolLM {
                     params.storeChats,
                     params.contextSize ?: modelContextSize,
                     params.maxBatchSize,
+                    params.numGpuLayers,
                     params.chatTemplate ?: modelChatTemplate,
                     params.numThreads,
                     params.numThreadsBatch,
@@ -213,7 +216,7 @@ class SmolLM {
     private external fun loadModel(
         modelPath: String, minP: Float, temperature: Float, topP: Float, topK: Int,
         repeatPenalty: Float, storeChats: Boolean, contextSize: Long, maxBatchSize: Int,
-        chatTemplate: String, nThreads: Int, nThreadsBatch: Int,
+        nGpuLayers: Int, chatTemplate: String, nThreads: Int, nThreadsBatch: Int,
         useMmap: Boolean, useMlock: Boolean, cacheDirectory: String
     ): Long
 

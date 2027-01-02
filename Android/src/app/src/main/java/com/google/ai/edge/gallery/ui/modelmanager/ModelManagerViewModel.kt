@@ -1293,8 +1293,20 @@ constructor(
         )
       }
     }
-    // Only imported GGUF models use this llama.cpp-specific tuning option.
+    // llama.cpp-specific controls are only meaningful for imported GGUF models.
     if (info.fileName.endsWith(".gguf", ignoreCase = true)) {
+      configs.removeAll {
+        it.key == ConfigKeys.ACCELERATOR || it.key == ConfigKeys.VISION_ACCELERATOR
+      }
+      configs.add(
+        NumberSliderConfig(
+          key = ConfigKeys.GPU_LAYERS,
+          sliderMin = 0f,
+          sliderMax = 99f,
+          defaultValue = 99f,
+          valueType = ValueType.INT,
+        )
+      )
       configs.add(
         NumberSliderConfig(
           key = ConfigKeys.MAX_BATCH_SIZE,
@@ -1338,10 +1350,12 @@ constructor(
         name = info.fileName,
         displayName = if (info.fileName.endsWith(".pte", ignoreCase = true)) info.fileName.removeSuffix(".pte") else "",
         info =
-          if (info.fileName.endsWith(".pte", ignoreCase = true)) {
-            "ExecuTorch MobileMoE PTE runtime (ExecuTorch 1.6.0, ARM64 CPU). Text-only. Distributed under Meta's FAIR Noncommercial Research License."
-          } else {
-            ""
+          when {
+            info.fileName.endsWith(".pte", ignoreCase = true) ->
+              "ExecuTorch MobileMoE PTE runtime (ExecuTorch 1.6.0, ARM64 CPU). Text-only. Distributed under Meta's FAIR Noncommercial Research License."
+            info.fileName.endsWith(".gguf", ignoreCase = true) ->
+              "llama.cpp GGUF runtime. Vulkan GPU layers are used when a compatible Vulkan device is available. Unoffloaded layers remain on CPU automatically. GPU layers: 0 = CPU-only, 1–98 = partial offload, 99 = all layers."
+            else -> ""
           },
         url = "",
         configs = configs,
