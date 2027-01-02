@@ -450,85 +450,160 @@ export async function recordWebMFromBlobs(frameBlobs, fps = 8, { signal = null, 
 // Generate sequential two-second scenes. The previous segment's final RGB frame
 // conditions the next segment, while the final WebM is assembled on a clean
 // fixed-rate timeline after inference has finished (no multi-minute gaps).
+function openFrameDatabase() {
+  return new Promise((resolve, reject) => {
+    const request = indexedDB.open("boxmeta-drishya-frame-cache", 1);
+    request.onupgradeneeded = () => {
+      const db = request.result;
+      if (!db.objectStoreNames.contains("frames")) db.createObjectStore("frames");
+    };
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error || new Error("Could not open the temporary frame store."));
+  });
+}
+
+function frameStoreRequest(db, mode, operation) {
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction("frames", mode);
+    const store = tx.objectStore("frames");
+    let request;
+    try { request = operation(store); } catch (error) { reject(error); return; }
+    tx.oncomplete = () => resolve(request?.result);
+    tx.onerror = () => reject(tx.error || request?.error || new Error("Frame storage failed."));
+    tx.onabort = () => reject(tx.error || new Error("Frame storage was aborted."));
+  });
+}
+
+function imageDataToBlob(canvas, context, imageData) {
+  return new Promise((resolve, reject) => {
+    context.putImageData(imageData, 0, 0);
+    canvas.toBlob((blob) => {
+      if (blob) resolve(blob);
+      else reject(new Error("Could not compress a generated frame for temporary storage."));
+    }, "image/webp", 0.9);
+  });
+}
+
+/**
+ * Generate each segment first, persisting compressed frames as they finish. Then encode the final
+ * WebM in a separate real-time pass. This prevents slow inference from inserting frozen gaps into
+ * the exported clip, while keeping only one decoded frame resident during final assembly.
+ */
 export async function generateSequenceWebM(drishya, scenes, {
   steps = 10, seed = 42, signal = null, onProgress = () => {}, onScene = () => {},
-  onStep = () => {}, onAssemble = () => {}, fps = 8,
+  onStep = () => {}, fps = 8,
 } = {}) {
   if (!Array.isArray(scenes) || scenes.length === 0) throw new Error("No planned scenes were supplied.");
   if (typeof MediaRecorder === "undefined") throw new Error("MediaRecorder is unavailable in this WebView.");
+  if (typeof indexedDB === "undefined") throw new Error("This WebView does not support temporary frame storage.");
 
-  const frameCanvas = document.createElement("canvas");
-  frameCanvas.width = W; frameCanvas.height = H;
-  const frameContext = frameCanvas.getContext("2d");
-  if (!frameContext) throw new Error("Could not create the frame encoder canvas.");
+  const frameCounts = scenes.map((scene) => Math.min(FRAMES, Math.ceil(Number(scene.durationSeconds || 2) * fps) + 1));
+  const totalFrames = frameCounts.reduce((sum, count, index) => sum + count - (index > 0 ? 1 : 0), 0);
+  const db = await openFrameDatabase();
+  const canvas = document.createElement("canvas");
+  canvas.width = W; canvas.height = H;
+  const context = canvas.getContext("2d", { willReadFrequently: true });
+  if (!context) { db.close(); throw new Error("Could not create the video frame canvas."); }
 
-  const sceneFrameCounts = scenes.map((scene) =>
-    Math.min(FRAMES, Math.ceil(Number(scene.durationSeconds || 2) * fps) + 1));
-  const totalFrames = sceneFrameCounts.reduce((sum, count, index) => sum + count - (index > 0 ? 1 : 0), 0);
-  const frameBlobs = [];
+  const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
   let previousFrame = null;
-  let completedFrames = 0;
   let generatedMs = 0;
+  let storedFrames = 0;
+  let recorder = null;
+  let stream = null;
 
-  for (let index = 0; index < scenes.length; index++) {
-    if (signal?.aborted) throw new DOMException("Generation cancelled.", "AbortError");
-    const scene = scenes[index];
-    const started = performance.now();
-    const generationOptions = {
-      steps,
-      seed: (seed + index) >>> 0,
-      image: previousFrame,
-      onStep: (step, count, stepMs) => {
-        if (signal?.aborted) throw new DOMException("Generation cancelled.", "AbortError");
-        onStep(index, step, count, stepMs);
-      },
-    };
+  try {
+    await frameStoreRequest(db, "readwrite", (store) => store.clear());
 
-    let result;
-    try {
-      result = await drishya.generate(String(scene.prompt || ""), generationOptions);
-    } catch (error) {
-      if (!drishya.webgpu || !error?.drishyaWebGpuError || signal?.aborted) throw error;
-      onScene(index + 1, scenes.length, { error: String(error?.message || error) }, "Switching to WASM fallback");
-      await drishya.switchToWasmFallback();
-      result = await drishya.generate(String(scene.prompt || ""), generationOptions);
-    }
-    generatedMs += performance.now() - started;
-
-    const rgb = result.frames;
-    if (!(rgb instanceof Uint8Array) || rgb.length < FRAMES * H * W * 3) {
-      throw new Error("Drishya returned an incomplete frame buffer.");
-    }
-    // The full final frame is the continuation image even when the last requested
-    // segment is shorter than two seconds.
-    const lastFrameOffset = (FRAMES - 1) * H * W * 3;
-    previousFrame = rgb.slice(lastFrameOffset, lastFrameOffset + H * W * 3);
-
-    const frameImages = markedFrames(rgb);
-    const firstFrame = index === 0 ? 0 : 1; // avoid duplicating the conditioned boundary frame
-    const endFrame = sceneFrameCounts[index];
-    for (let frame = firstFrame; frame < endFrame; frame++) {
+    // Phase 1: expensive inference, saving each segment's frames into IndexedDB.
+    for (let index = 0; index < scenes.length; index++) {
       if (signal?.aborted) throw new DOMException("Generation cancelled.", "AbortError");
-      frameBlobs.push(await frameToWebp(frameImages[frame], frameCanvas, frameContext));
-      completedFrames++;
-      onProgress(completedFrames, totalFrames, index, "frame-cache");
-    }
-    frameImages.length = 0;
-    onScene(index + 1, scenes.length, result.timings, drishya.stats.backend);
-    result = null;
-  }
+      const scene = scenes[index];
+      onScene(index + 1, scenes.length, { status: "Generating scene" }, drishya.stats.backend);
+      const started = performance.now();
+      const generationOptions = {
+        steps, seed: (seed + index) >>> 0, image: previousFrame,
+        onStep: (step, count, stepMs) => {
+          if (signal?.aborted) throw new DOMException("Generation cancelled.", "AbortError");
+          onStep(index, step, count, stepMs);
+        },
+      };
+      let result;
+      try {
+        result = await drishya.generate(String(scene.prompt || ""), generationOptions);
+      } catch (error) {
+        if (!drishya.webgpu || signal?.aborted) throw error;
+        onScene(index + 1, scenes.length, { status: "Retrying on WASM", error: String(error?.message || error) }, "Switching to WASM fallback");
+        await drishya.switchToWasmFallback();
+        result = await drishya.generate(String(scene.prompt || ""), generationOptions);
+      }
+      generatedMs += performance.now() - started;
 
-  if (signal?.aborted) throw new DOMException("Generation cancelled.", "AbortError");
-  onAssemble(frameBlobs.length);
-  const assembled = await recordWebMFromBlobs(frameBlobs, fps, {
-    signal,
-    onProgress: (done, total) => onProgress(done, total, scenes.length - 1, "assemble"),
-  });
-  return {
-    blob: assembled.blob,
-    backend: drishya.stats.backend,
-    generatedMs,
-    frames: frameBlobs.length,
-    mimeType: assembled.mimeType,
-  };
+      const rgb = result.frames;
+      const frameCount = frameCounts[index];
+      const lastFrameOffset = (frameCount - 1) * H * W * 3;
+      previousFrame = rgb.slice(lastFrameOffset, lastFrameOffset + H * W * 3);
+      const marked = markedFrames(rgb);
+      for (let frame = 0; frame < frameCount; frame++) {
+        if (signal?.aborted) throw new DOMException("Generation cancelled.", "AbortError");
+        const blob = await imageDataToBlob(canvas, context, marked[frame]);
+        await frameStoreRequest(db, "readwrite", (store) => store.put(blob, index * FRAMES + frame));
+        storedFrames++;
+        onProgress(storedFrames, totalFrames, index);
+      }
+      onScene(index + 1, scenes.length, result.timings, drishya.stats.backend);
+      // Drop references to the scene's decoded frames before starting the next inference pass.
+      result = null;
+    }
+
+    if (signal?.aborted) throw new DOMException("Generation cancelled.", "AbortError");
+    // Phase 2: encode the final video at a steady frame cadence after all inference is finished.
+    stream = canvas.captureStream(0);
+    const track = stream.getVideoTracks()[0];
+    if (!track || typeof track.requestFrame !== "function") {
+      throw new Error("This WebView cannot manually timestamp video frames; update Android System WebView.");
+    }
+    const mimeType = ["video/webm;codecs=vp9", "video/webm;codecs=vp8", "video/webm"]
+      .find((type) => MediaRecorder.isTypeSupported(type));
+    if (!mimeType) throw new Error("This WebView cannot encode WebM video.");
+    recorder = new MediaRecorder(stream, { mimeType, videoBitsPerSecond: 2_000_000 });
+    const chunks = [];
+    const stopped = new Promise((resolve, reject) => {
+      recorder.ondataavailable = (event) => { if (event.data?.size) chunks.push(event.data); };
+      recorder.onerror = (event) => reject(event.error || new Error("WebM recording failed."));
+      recorder.onstop = () => resolve(new Blob(chunks, { type: mimeType }));
+    });
+    recorder.start(1000);
+
+    let encodedFrames = 0;
+    for (let index = 0; index < scenes.length; index++) {
+      const frameCount = frameCounts[index];
+      const firstFrame = index === 0 ? 0 : 1;
+      for (let frame = firstFrame; frame < frameCount; frame++) {
+        if (signal?.aborted) throw new DOMException("Generation cancelled.", "AbortError");
+        const key = index * FRAMES + frame;
+        const blob = await frameStoreRequest(db, "readonly", (store) => store.get(key));
+        if (!(blob instanceof Blob)) throw new Error("A generated frame is missing from temporary storage.");
+        const bitmap = await createImageBitmap(blob);
+        context.clearRect(0, 0, W, H);
+        context.drawImage(bitmap, 0, 0, W, H);
+        bitmap.close();
+        track.requestFrame();
+        encodedFrames++;
+        onProgress(encodedFrames, totalFrames, index);
+        await wait(1000 / fps);
+      }
+    }
+    recorder.stop();
+    const blob = await stopped;
+    onScene(scenes.length, scenes.length, { status: "Video encoding complete", totalMs: generatedMs }, drishya.stats.backend);
+    return { blob, backend: drishya.stats.backend, generatedMs, frames: encodedFrames, mimeType };
+  } catch (error) {
+    if (recorder && recorder.state !== "inactive") recorder.stop();
+    throw error;
+  } finally {
+    if (stream) for (const track of stream.getTracks()) track.stop();
+    try { await frameStoreRequest(db, "readwrite", (store) => store.clear()); } catch {}
+    db.close();
+  }
 }
