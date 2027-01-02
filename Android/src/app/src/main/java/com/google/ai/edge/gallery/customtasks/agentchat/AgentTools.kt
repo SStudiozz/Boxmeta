@@ -300,6 +300,30 @@ class AgentTools() : ToolSet {
     }
   }
 
+  @Tool(
+    description = "Read-only inspection of Boxmeta's actual Linux environment. " +
+      "Call this before answering questions about your VM, Linux sandbox, installed tools, " +
+      "workspace, CPU/RAM limits or headless browser. It reports facts from the device; " +
+      "it does not install or start Linux or Chromium and does not require command approval. " +
+      "Be truthful: this is a PRoot Alpine Linux userspace, not a virtual machine or separate kernel. " +
+      "If Linux is not installed, say so and explain that the user must install it from the Agent Linux panel. " +
+      "If installed, use linuxShell for further read-only exploration or project work; each shell command " +
+      "still requires the user's approval."
+  )
+  fun linuxEnvironment(): Map<String, String> {
+    if (!::context.isInitialized) {
+      return mapOf("status" to "unavailable", "reason" to "Agent context has not been initialized.")
+    }
+    return try {
+      mapOf("status" to "inspected") + LinuxSandboxManager.environmentStatus(context)
+    } catch (error: Exception) {
+      mapOf(
+        "status" to "inspection_error",
+        "reason" to (error.message ?: "Could not inspect Linux environment.")
+      )
+    }
+  }
+
   /**
    * Executes a single approved Linux command inside the Agent-only Alpine userspace.
    * The Compose screen displays the full command and requires a tap before execution.
