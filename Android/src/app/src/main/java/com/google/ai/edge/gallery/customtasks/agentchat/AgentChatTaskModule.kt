@@ -25,6 +25,7 @@ import com.google.ai.edge.gallery.data.BuiltInTaskId
 import com.google.ai.edge.gallery.data.Category
 import com.google.ai.edge.gallery.data.Model
 import com.google.ai.edge.gallery.data.Task
+import com.google.ai.edge.gallery.runtime.MobileMoEModelHelper
 import com.google.ai.edge.gallery.ui.llmchat.LlmChatModelHelper
 import com.google.ai.edge.litertlm.tool
 import dagger.Module
@@ -74,6 +75,22 @@ class AgentChatTask @Inject constructor() : CustomTask {
     model: Model,
     onDone: (String) -> Unit,
   ) {
+    if (model.downloadFileName.endsWith(".pte", ignoreCase = true)) {
+      // MobileMoE is text-only and does not implement function/tool calling.
+      MobileMoEModelHelper.initialize(
+        context = context,
+        model = model,
+        supportImage = false,
+        supportAudio = false,
+        onDone = onDone,
+        systemInstruction = null,
+        tools = emptyList(),
+        enableConversationConstrainedDecoding = false,
+        coroutineScope = coroutineScope,
+      )
+      return
+    }
+
     agentTools.skillManagerViewModel.loadSkills {
       LlmChatModelHelper.initialize(
         context = context,
@@ -94,7 +111,11 @@ class AgentChatTask @Inject constructor() : CustomTask {
     model: Model,
     onDone: () -> Unit,
   ) {
-    LlmChatModelHelper.cleanUp(model = model, onDone = onDone)
+    if (model.downloadFileName.endsWith(".pte", ignoreCase = true)) {
+      MobileMoEModelHelper.cleanUp(model = model, onDone = onDone)
+    } else {
+      LlmChatModelHelper.cleanUp(model = model, onDone = onDone)
+    }
   }
 
   @Composable

@@ -125,6 +125,9 @@ fun AgentChatScreen(
   skillManagerViewModel: SkillManagerViewModel = hiltViewModel(),
 ) {
   val context = LocalContext.current
+  val modelManagerUiState by modelManagerViewModel.uiState.collectAsState()
+  val isMobileMoESelected =
+    modelManagerUiState.selectedModel.downloadFileName.endsWith(".pte", ignoreCase = true)
   agentTools.context = context
   agentTools.skillManagerViewModel = skillManagerViewModel
   val density = LocalDensity.current
@@ -254,10 +257,18 @@ fun AgentChatScreen(
         agentTools,
       )
     },
-    onSkillClicked = { showSkillManagerBottomSheet = true },
-    showImagePicker = true,
-    showAudioPicker = true,
+    onSkillClicked = { if (!isMobileMoESelected) showSkillManagerBottomSheet = true },
+    showImagePicker = !isMobileMoESelected,
+    showAudioPicker = !isMobileMoESelected,
     composableBelowMessageList = { model ->
+      if (model.downloadFileName.endsWith(".pte", ignoreCase = true)) {
+        Text(
+          "MobileMoE is text-only here. Agent skills/tools and image/audio input are unavailable for this model.",
+          modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+          style = MaterialTheme.typography.bodySmall,
+        )
+      }
       val actionChannel = agentTools.actionChannel
       val doneIcon = ImageVector.vectorResource(R.drawable.skill)
       // Use rememberUpdatedState to ensure that LaunchedEffect captures the

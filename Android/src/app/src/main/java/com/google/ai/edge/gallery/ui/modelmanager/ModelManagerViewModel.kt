@@ -622,7 +622,11 @@ constructor(
     val isMobileMoE = info.fileName.endsWith(".pte", ignoreCase = true)
     val setOfTasks =
       if (isMobileMoE) {
-        mutableSetOf(BuiltInTaskId.LLM_CHAT, BuiltInTaskId.LLM_PROMPT_LAB)
+        mutableSetOf(
+          BuiltInTaskId.LLM_CHAT,
+          BuiltInTaskId.LLM_PROMPT_LAB,
+          BuiltInTaskId.LLM_AGENT_CHAT,
+        )
       } else {
         mutableSetOf(
           BuiltInTaskId.LLM_CHAT,
@@ -1195,9 +1199,7 @@ constructor(
       // Add to task.
       tasks.get(key = BuiltInTaskId.LLM_CHAT)?.models?.add(model)
       tasks.get(key = BuiltInTaskId.LLM_PROMPT_LAB)?.models?.add(model)
-      if (!importedModel.fileName.endsWith(".pte", ignoreCase = true)) {
-        tasks.get(key = BuiltInTaskId.LLM_AGENT_CHAT)?.models?.add(model)
-      }
+      tasks.get(key = BuiltInTaskId.LLM_AGENT_CHAT)?.models?.add(model)
       if (model.llmSupportImage) {
         tasks.get(key = BuiltInTaskId.LLM_ASK_IMAGE)?.models?.add(model)
       }

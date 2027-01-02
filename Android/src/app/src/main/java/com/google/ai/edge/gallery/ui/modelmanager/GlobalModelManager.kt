@@ -17,13 +17,11 @@
 package com.google.ai.edge.gallery.ui.modelmanager
 
 import android.content.Context
-import android.content.Intent
 import android.net.Uri
 import android.provider.OpenableColumns
 import android.util.Log
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
@@ -120,7 +118,7 @@ fun GlobalModelManager(
   var showUnsupportedFileTypeDialog by remember { mutableStateOf(false) }
   var showUnsupportedWebModelDialog by remember { mutableStateOf(false) }
   val selectedLocalModelFileUri = remember { mutableStateOf<Uri?>(null) }
-  val selectedTokenizerFolderUri = remember { mutableStateOf<Uri?>(null) }
+  val selectedTokenizerFiles = remember { mutableStateOf<Map<String, Uri>>(emptyMap()) }
   val selectedImportedModelInfo = remember { mutableStateOf<ImportedModel?>(null) }
   val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
   var showImportDialog by remember { mutableStateOf(false) }
@@ -140,45 +138,61 @@ fun GlobalModelManager(
     if (startImport) showImportModelSheet = true
   }
 
-  val tokenizerFolderPickerLauncher =
-    rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
-      if (uri != null) {
-        selectedTokenizerFolderUri.value = uri
-        showImportDialog = true
-      } else {
-        selectedLocalModelFileUri.value = null
-      }
-    }
+  // Pick a model and its companion files together. MobileMoE requires one .pte plus
+  // tokenizer.json, tokenizer_config.json, and special_tokens_map.json.
+  val filePickerLauncher =
+    rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+      if (uris.isNotEmpty()) {
+        val selectedEntries =
+          uris.mapNotNull { uri -> getFileName(context = context, uri = uri)?.let { it to uri } }
+        val modelEntries =
+          selectedEntries.filter { (name, _) ->
+            listOf(".pte", ".task", ".litertlm", ".gguf").any {
+              name.endsWith(it, ignoreCase = true)
+            }
+          }
 
-  val filePickerLauncher: ActivityResultLauncher<Intent> =
-    rememberLauncherForActivityResult(
-      contract = ActivityResultContracts.StartActivityForResult()
-    ) { result ->
-      if (result.resultCode == android.app.Activity.RESULT_OK) {
-        result.data?.data?.let { uri ->
-          val fileName = getFileName(context = context, uri = uri)
-          Log.d(TAG, "Selected file: $fileName")
-          // MobileMoE is a bundle: model.pte plus its Hugging Face tokenizer files.
-          if (fileName != null && fileName.endsWith(".pte", ignoreCase = true)) {
-            selectedLocalModelFileUri.value = uri
-            selectedTokenizerFolderUri.value = null
-            tokenizerFolderPickerLauncher.launch(null)
-          }
-          // Show warning for model file types not supported by this importer.
-          else if (fileName != null && !fileName.endsWith(".task") && !fileName.endsWith(".litertlm") && !fileName.endsWith(".gguf", ignoreCase = true)) {
-            showUnsupportedFileTypeDialog = true
-          }
-          // Show warning for web-only model (by checking if the file name has "-web" in it).
-          else if (fileName != null && fileName.lowercase().contains("-web")) {
-            showUnsupportedWebModelDialog = true
+        if (modelEntries.any { it.first.lowercase().contains("-web") }) {
+          showUnsupportedWebModelDialog = true
+        } else if (
+          modelEntries.size == 1 &&
+            modelEntries.single().first.endsWith(".pte", ignoreCase = true)
+        ) {
+          val requiredTokenizerFiles =
+            listOf("tokenizer.json", "tokenizer_config.json", "special_tokens_map.json")
+          val tokenizerEntries =
+            selectedEntries
+              .filter { it.first.lowercase() in requiredTokenizerFiles }
+              .groupBy { it.first.lowercase() }
+          val missingOrDuplicate =
+            requiredTokenizerFiles.filter { tokenizerEntries[it]?.size != 1 }
+
+          if (selectedEntries.size != 4 || missingOrDuplicate.isNotEmpty()) {
+            scope.launch {
+              snackbarHostState.showSnackbar(
+                "Select the .pte model and exactly these three files together: " +
+                  requiredTokenizerFiles.joinToString()
+              )
+            }
           } else {
-            selectedLocalModelFileUri.value = uri
-            selectedTokenizerFolderUri.value = null
+            selectedLocalModelFileUri.value = modelEntries.single().second
+            selectedTokenizerFiles.value =
+              requiredTokenizerFiles.associateWith { tokenizerEntries.getValue(it).single().second }
             showImportDialog = true
           }
-        } ?: run { Log.d(TAG, "No file selected or URI is null.") }
-      } else {
-        Log.d(TAG, "File picking cancelled.")
+        } else if (modelEntries.size == 1 && selectedEntries.size == 1) {
+          selectedLocalModelFileUri.value = modelEntries.single().second
+          selectedTokenizerFiles.value = emptyMap()
+          showImportDialog = true
+        } else if (modelEntries.isEmpty()) {
+          showUnsupportedFileTypeDialog = true
+        } else {
+          scope.launch {
+            snackbarHostState.showSnackbar(
+              "Choose one model per import. For MobileMoE, select the .pte and all three tokenizer files together."
+            )
+          }
+        }
       }
     }
 
@@ -416,15 +430,8 @@ fun GlobalModelManager(
                 delay(200)
                 showImportModelSheet = false
 
-                // Show file picker.
-                val intent =
-                  Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
-                    addCategory(Intent.CATEGORY_OPENABLE)
-                    type = "*/*"
-                    // Single select.
-                    putExtra(Intent.EXTRA_ALLOW_MULTIPLE, false)
-                  }
-                filePickerLauncher.launch(intent)
+                // Show multi-select picker for model bundles and companion files.
+                filePickerLauncher.launch(arrayOf("*/*"))
               }
             }
             .semantics {
@@ -438,7 +445,7 @@ fun GlobalModelManager(
           modifier = Modifier.fillMaxWidth().padding(16.dp),
         ) {
           Icon(Icons.AutoMirrored.Outlined.NoteAdd, contentDescription = null)
-          Text("From local model file", modifier = Modifier.clearAndSetSemantics {})
+          Text("From local model files", modifier = Modifier.clearAndSetSemantics {})
         }
       }
     }
@@ -489,7 +496,7 @@ fun GlobalModelManager(
         ModelImportingDialog(
           uri = uri,
           info = info,
-          tokenizerFolderUri = selectedTokenizerFolderUri.value,
+          tokenizerFiles = selectedTokenizerFiles.value,
           onDismiss = { showImportingDialog = false },
           onDone = {
             viewModel.addImportedLlmModel(info = it)

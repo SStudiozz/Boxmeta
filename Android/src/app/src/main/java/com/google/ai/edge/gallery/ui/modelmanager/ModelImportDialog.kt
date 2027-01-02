@@ -60,7 +60,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import androidx.documentfile.provider.DocumentFile
 import com.google.ai.edge.gallery.R
 import com.google.ai.edge.gallery.common.isPixel10
 import com.google.ai.edge.gallery.data.Accelerator
@@ -332,7 +331,7 @@ fun ModelImportDialog(
 fun ModelImportingDialog(
   uri: Uri,
   info: ImportedModel,
-  tokenizerFolderUri: Uri? = null,
+  tokenizerFiles: Map<String, Uri> = emptyMap(),
   onDismiss: () -> Unit,
   onDone: (ImportedModel) -> Unit,
 ) {
@@ -341,7 +340,7 @@ fun ModelImportingDialog(
   val coroutineScope = rememberCoroutineScope()
   var progress by remember { mutableFloatStateOf(0f) }
 
-  LaunchedEffect(Unit) {
+  LaunchedEffect(uri, info.fileName, tokenizerFiles) {
     // Import.
     importModel(
       context = context,
@@ -349,7 +348,7 @@ fun ModelImportingDialog(
       fileName = info.fileName,
       fileSize = info.fileSize,
       uri = uri,
-      tokenizerFolderUri = tokenizerFolderUri,
+      tokenizerFiles = tokenizerFiles,
       onDone = { onDone(info) },
       onProgress = { progress = it },
       onError = { error = it },
@@ -423,7 +422,7 @@ private fun importModel(
   fileName: String,
   fileSize: Long,
   uri: Uri,
-  tokenizerFolderUri: Uri?,
+  tokenizerFiles: Map<String, Uri>,
   onDone: () -> Unit,
   onProgress: (Float) -> Unit,
   onError: (String) -> Unit,
@@ -475,23 +474,15 @@ private fun importModel(
       }
 
       if (isPte) {
-        val folderUri = tokenizerFolderUri
-          ?: throw java.io.IOException("Select the folder containing the MobileMoE tokenizer files")
-        val sourceFolder = DocumentFile.fromTreeUri(context, folderUri)
-          ?: throw java.io.IOException("Could not open the selected tokenizer folder")
-        val requiredFiles = listOf(
-          "tokenizer.json",
-          "tokenizer_config.json",
-          "special_tokens_map.json",
-        )
+        val requiredFiles =
+          listOf("tokenizer.json", "tokenizer_config.json", "special_tokens_map.json")
         for (name in requiredFiles) {
-          val source = sourceFolder.findFile(name)
-            ?: throw java.io.IOException("Tokenizer bundle is missing $name")
-          if (!source.isFile) {
-            throw java.io.IOException("$name is not a regular file")
-          }
-          val sourceStream = context.contentResolver.openInputStream(source.uri)
-            ?: throw java.io.IOException("Could not read $name")
+          val sourceUri =
+            tokenizerFiles[name]
+              ?: throw java.io.IOException("Select $name together with the .pte model")
+          val sourceStream =
+            context.contentResolver.openInputStream(sourceUri)
+              ?: throw java.io.IOException("Could not read $name")
           sourceStream.use { input ->
             FileOutputStream(File(bundleDir, name)).use { output ->
               input.copyTo(output)
