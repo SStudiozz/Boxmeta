@@ -43,6 +43,8 @@ import com.google.ai.edge.gallery.ui.common.chat.ChatMessageType
 import com.google.ai.edge.gallery.ui.common.chat.ChatMessageWarning
 import com.google.ai.edge.gallery.ui.common.chat.ChatSide
 import com.google.ai.edge.gallery.ui.common.chat.ChatViewModel
+import com.google.ai.edge.gallery.ui.llmchat.LocalInferenceForegroundService
+import java.util.concurrent.atomic.AtomicBoolean
 import com.google.ai.edge.gallery.ui.modelmanager.ModelManagerViewModel
 import com.google.ai.edge.litertlm.Content
 import com.google.ai.edge.litertlm.Contents
@@ -246,6 +248,19 @@ open class LlmChatViewModelBase() : ChatViewModel() {
     val accelerator = model.getStringConfigValue(key = ConfigKeys.ACCELERATOR, defaultValue = "")
     viewModelScope.launch(Dispatchers.Default) {
       val requestStartedAtNanos = System.nanoTime()
+      val foregroundServiceStarted = AtomicBoolean(false)
+      val foregroundServiceStopped = AtomicBoolean(false)
+      fun stopBackgroundInference() {
+        if (foregroundServiceStarted.get() && foregroundServiceStopped.compareAndSet(false, true)) {
+          LocalInferenceForegroundService.stop(GalleryApplication.appContext)
+        }
+      }
+      try {
+        LocalInferenceForegroundService.start(GalleryApplication.appContext)
+        foregroundServiceStarted.set(true)
+      } catch (error: Exception) {
+        Log.w(TAG, "Could not start background inference protection; continuing in foreground", error)
+      }
       setInProgress(true)
       setPreparing(true)
 
@@ -328,6 +343,7 @@ open class LlmChatViewModelBase() : ChatViewModel() {
         }
         setInProgress(false)
         setPreparing(false)
+        stopBackgroundInference()
         onError("Model initialization did not complete within 30 seconds.")
         return@launch
       }
@@ -459,6 +475,7 @@ open class LlmChatViewModelBase() : ChatViewModel() {
                   }
                 }
                 setInProgress(false)
+                stopBackgroundInference()
                 onDone()
 
                 // Box: Persist assistant response to encrypted DB
@@ -479,6 +496,7 @@ open class LlmChatViewModelBase() : ChatViewModel() {
           Log.e(TAG, "Error occurred while running inference")
           setInProgress(false)
           setPreparing(false)
+          stopBackgroundInference()
           onError(message)
         }
 
@@ -508,6 +526,7 @@ open class LlmChatViewModelBase() : ChatViewModel() {
         Log.e(TAG, "Error occurred while running inference", e)
         setInProgress(false)
         setPreparing(false)
+        stopBackgroundInference()
         onError(e.message ?: "")
       }
     }
@@ -520,6 +539,7 @@ open class LlmChatViewModelBase() : ChatViewModel() {
     }
     setInProgress(false)
     model.runtimeHelper.stopResponse(model)
+    LocalInferenceForegroundService.stop(GalleryApplication.appContext)
     Log.d(TAG, "Done stopping response")
   }
 
