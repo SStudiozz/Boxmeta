@@ -266,7 +266,7 @@ fun AgentChatScreen(
       when {
         model.downloadFileName.endsWith(".pte", ignoreCase = true) -> {
           Text(
-            "MobileMoE is text-only here. Agent skills/tools and image/audio input are unavailable for this model.",
+            "MobileMoE PTE is text-only and cannot call Agent tools (Linux inspection/shell, skills or SVG artifact creation). Select a tool-capable LiteRT model for those actions. Text document attachments are still sent as inline context.",
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             style = MaterialTheme.typography.bodySmall,
@@ -274,7 +274,7 @@ fun AgentChatScreen(
         }
         model.downloadFileName.endsWith(".gguf", ignoreCase = true) -> {
           Text(
-            "This imported GGUF uses the text-only llama.cpp runtime here. Agent skills/tools and image/audio input are unavailable for this model.",
+            "Imported GGUF uses the text-only llama.cpp runtime and cannot call Agent tools (Linux inspection/shell, skills or SVG artifact creation). Select a tool-capable LiteRT model for those actions. Text document attachments are still sent as inline context.",
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             style = MaterialTheme.typography.bodySmall,
