@@ -603,7 +603,8 @@ fun ChatPanel(
         showSkillsPicker = task.id === BuiltInTaskId.LLM_AGENT_CHAT,
         showImagePicker = selectedModel.llmSupportImage && showImagePicker,
         showAudioPicker = selectedModel.llmSupportAudio && showAudioPicker,
-        showDocumentPicker = task.id == BuiltInTaskId.LLM_CHAT,
+        showDocumentPicker =
+          task.id == BuiltInTaskId.LLM_CHAT || task.id == BuiltInTaskId.LLM_AGENT_CHAT,
         showStopButtonWhenInProgress = showStopButtonInInputWhenInProgress,
         onImageLimitExceeded = { showImageLimitBanner = true },
       )
