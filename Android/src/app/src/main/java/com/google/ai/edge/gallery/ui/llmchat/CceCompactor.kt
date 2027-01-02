@@ -16,7 +16,7 @@ object CceCompactor {
     synchronized(lock) {
       if (!Python.isStarted()) Python.start(AndroidPlatform(context.applicationContext))
       val module = Python.getInstance().getModule("box_cce")
-      module.callAttr("count_tokens_json", messagesJson, latestQuery).toInt()
+      module.callAttr("count_tokens_json", messagesJson, latestQuery).toString().toInt()
     }
 
   fun compact(
