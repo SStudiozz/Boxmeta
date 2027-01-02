@@ -210,11 +210,12 @@ open class LlmChatViewModelBase() : ChatViewModel() {
           _contextCompactionStatus.value = "Nothing could be compacted yet (at least two substantial turns are needed)."
           return@launch
         }
-        val after = applyCompactedHistory(model, compactedJson)
-        if (after >= before) {
+        val compactedTokens = CceCompactor.countTokens(GalleryApplication.appContext, compactedJson)
+        if (compactedTokens >= before) {
           _contextCompactionStatus.value = "No token reduction was possible; original context was preserved."
           return@launch
         }
+        val after = applyCompactedHistory(model, compactedJson)
         if (model.runtimeHelper !== LlamaCppModelHelper) {
           model.runtimeHelper.resetConversation(
             model = model,
