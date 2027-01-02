@@ -154,6 +154,8 @@ dependencies {
   implementation(libs.androidx.material3.window.size)
 
   kapt(libs.hilt.android.compiler)
+  // Hilt 2.61's metadata reader lags Kotlin 2.5; align its processor classpath.
+  kapt(libs.kotlin.metadata.jvm)
   testImplementation(libs.junit)
   androidTestImplementation(libs.androidx.junit)
   androidTestImplementation(libs.androidx.espresso.core)
