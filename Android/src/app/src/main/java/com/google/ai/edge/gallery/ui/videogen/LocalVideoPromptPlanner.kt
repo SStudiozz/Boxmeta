@@ -55,6 +55,11 @@ class LocalVideoPromptPlanner(
           }
         },
         coroutineScope = coroutineScope,
+        extraContext = mapOf(
+          "kv_cache_session_id" to sessionId,
+          "kv_cache_history" to "[]",
+          "kv_cache_system_prompt" to "You are a precise visual video-scene planner. Return only the requested JSON scene plan.",
+        ),
       )
     } catch (error: Exception) {
       if (continuation.isActive) continuation.resumeWith(Result.failure(error))
