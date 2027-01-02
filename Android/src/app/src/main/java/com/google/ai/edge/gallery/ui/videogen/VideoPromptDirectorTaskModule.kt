@@ -44,9 +44,10 @@ class VideoPromptDirectorTask @Inject constructor() : CustomTask {
   override fun initializeModelFn(
     context: Context,
     coroutineScope: CoroutineScope,
-    model: com.google.ai.edge.gallery.data.Model,
+    model: Model,
     onDone: (String) -> Unit,
   ) {
+    model.instance = Unit
     onDone("")
   }
 
@@ -56,6 +57,7 @@ class VideoPromptDirectorTask @Inject constructor() : CustomTask {
     model: com.google.ai.edge.gallery.data.Model,
     onDone: () -> Unit,
   ) {
+    model.instance = null
     onDone()
   }
 
