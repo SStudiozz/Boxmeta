@@ -184,7 +184,6 @@ export class DrishyaWeb {
   async load(onProgress) {
     if (!this.files) await this.plan();
     const t0 = performance.now();
-    const done = new Array(this.files.length).fill(0), tot = this.files.map((f) => f.bytes);
     let fromCache = true;
     // Load each ONNX file sequentially. Keeping all three 665 MB buffers alive at once
     // caused avoidable peak memory pressure on phones.
@@ -199,9 +198,6 @@ export class DrishyaWeb {
       this.stats.bytes += buffer.byteLength;
       completed += buffer.byteLength;
       // Don't keep download buffers for models which have already been handed to ORT.
-      if (i === 0) this.textBuffer = buffer;
-      else if (i === 1) this.ditBuffer = buffer;
-      else this.decBuffer = buffer;
       if (i === 0) this.text = await ort.InferenceSession.create(buffer, { executionProviders: ["wasm"], graphOptimizationLevel: "all" });
       if (i === 1) this.ditBuffer = buffer;
       if (i === 2) this.decBuffer = buffer;
@@ -231,6 +227,22 @@ export class DrishyaWeb {
     this.stats.sessionMs = performance.now() - t1;
     this.null = null;
     return this.stats;
+  }
+
+  // Recreate the large generator and decoder on WASM if WebGPU fails during inference.
+  async switchToWasmFallback() {
+    if (!this.webgpu) return;
+    try { await this.dit?.release(); } catch {}
+    try { await this.dec?.release(); } catch {}
+    const opts = { executionProviders: ["wasm"], graphOptimizationLevel: "all" };
+    let bytes = await fetchCached(this.base + FILES.dit.name, () => {});
+    this.dit = await ort.InferenceSession.create(bytes, opts);
+    bytes = null;
+    let decoderBytes = await fetchCached(this.base + FILES.dec.name, () => {});
+    this.dec = await ort.InferenceSession.create(decoderBytes, opts);
+    decoderBytes = null;
+    this.webgpu = false;
+    this.stats.backend = "WebAssembly (runtime fallback)";
   }
 
   // the photo encoder (image-to-video), fetched and cached only when a photo is first used
@@ -376,27 +388,39 @@ export async function generateSequenceWebM(drishya, scenes, {
   let previousFrame = null;
   let completedFrames = 0;
   let generatedMs = 0;
-  const totalFrames = scenes.reduce((sum, scene) => sum + Math.ceil(Number(scene.durationSeconds || 2) * fps) + 1, 0);
+  const totalFrames = scenes.reduce((sum, scene, index) => sum + Math.ceil(Number(scene.durationSeconds || 2) * fps) + 1 - (index > 0 ? 1 : 0), 0);
   recorder.start(1000);
   try {
     for (let index = 0; index < scenes.length; index++) {
       if (signal?.aborted) throw new DOMException("Generation cancelled.", "AbortError");
       const scene = scenes[index];
       const started = performance.now();
-      const result = await drishya.generate(String(scene.prompt || ""), {
+      const generationOptions = {
         steps, seed: (seed + index) >>> 0, image: previousFrame,
         onStep: (step, count, stepMs) => {
           if (signal?.aborted) throw new DOMException("Generation cancelled.", "AbortError");
           onStep(index, step, count, stepMs);
         },
-      });
+      };
+      let result;
+      try {
+        result = await drishya.generate(String(scene.prompt || ""), generationOptions);
+      } catch (error) {
+        if (!drishya.webgpu || signal?.aborted) throw error;
+        onScene(index + 1, scenes.length, { error: String(error?.message || error) }, "Switching to WASM fallback");
+        await drishya.switchToWasmFallback();
+        result = await drishya.generate(String(scene.prompt || ""), generationOptions);
+      }
       generatedMs += performance.now() - started;
       const rgb = result.frames;
       const segmentFrameCount = Math.min(FRAMES, Math.ceil(Number(scene.durationSeconds || 2) * fps) + 1);
       const lastFrameOffset = (segmentFrameCount - 1) * H * W * 3;
       previousFrame = rgb.slice(lastFrameOffset, lastFrameOffset + H * W * 3);
       const frameImages = markedFrames(rgb);
-      for (let frame = 0; frame < segmentFrameCount; frame++) {
+      // The next segment's conditioned first frame is identical to this segment's last
+      // frame, so omit frame zero after the first segment to avoid a duplicated pause.
+      const firstFrame = index === 0 ? 0 : 1;
+      for (let frame = firstFrame; frame < segmentFrameCount; frame++) {
         if (signal?.aborted) throw new DOMException("Generation cancelled.", "AbortError");
         context.putImageData(frameImages[frame], 0, 0);
         await wait(1000 / fps);
