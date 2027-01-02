@@ -48,6 +48,7 @@ fun VideoPromptDirectorScreen(
     modelManagerViewModel.getAllDownloadedModels()
   }
   var selectedModelName by remember { mutableStateOf("") }
+  var showGenerator by remember { mutableStateOf(false) }
   var modelMenuExpanded by remember { mutableStateOf(false) }
   LaunchedEffect(downloadedModels) {
     if (downloadedModels.none { it.name == selectedModelName }) {
@@ -57,6 +58,11 @@ fun VideoPromptDirectorScreen(
   val selectedModel = downloadedModels.firstOrNull { it.name == selectedModelName }
   val initialized = selectedModel?.let { managerState.isModelInitialized(it) } == true
   val initStatus = selectedModel?.let { managerState.modelInitializationStatus[it.name]?.status }
+
+  if (showGenerator && state.plan != null) {
+    DrishyaVideoGeneratorScreen(plan = state.plan!!, onBack = { showGenerator = false })
+    return
+  }
 
   Column(
     modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
@@ -182,6 +188,12 @@ fun VideoPromptDirectorScreen(
             Text(scene.prompt, style = MaterialTheme.typography.bodyMedium)
           }
         }
+      }
+      Button(
+        onClick = { showGenerator = true },
+        modifier = Modifier.fillMaxWidth(),
+      ) {
+        Text("Generate video with Drishya Tiny")
       }
     }
     Spacer(Modifier.height(24.dp))
