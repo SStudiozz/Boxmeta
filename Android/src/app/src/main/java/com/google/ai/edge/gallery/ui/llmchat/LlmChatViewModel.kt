@@ -330,7 +330,8 @@ open class LlmChatViewModelBase() : ChatViewModel() {
         onError("Model initialization did not complete within 30 seconds.")
         return@launch
       }
-      delay(500)
+      // The model-instance readiness gate above is authoritative; an unconditional
+      // half-second sleep only delays every response after the model is already ready.
 
       // Run inference.
       val audioClips: MutableList<ByteArray> = mutableListOf()
