@@ -26,7 +26,7 @@ void
 LLMInference::loadModel(const char *model_path, float minP, float temperature, float topP, int topK,
                         float repeatPenalty, bool storeChats, long contextSize, int maxBatchSize,
                         int nGpuLayers, const char *chatTemplate, int nThreads, int nThreadsBatch,
-                        bool useMmap, bool useMlock, const char *cacheDirectory) {
+                        bool useMmap, bool useMlock, bool useQ8KvCache, const char *cacheDirectory) {
     LOGi("loading model with"
          "\n\tmodel_path = %s"
          "\n\tminP = %f"
@@ -66,6 +66,11 @@ LLMInference::loadModel(const char *model_path, float minP, float temperature, f
     LOGi("llama batch size = %u (requested max = %d)", ctx_params.n_batch, maxBatchSize);
     ctx_params.n_threads = nThreads;
     ctx_params.n_threads_batch = nThreadsBatch;
+    if (useQ8KvCache) {
+        ctx_params.type_k = GGML_TYPE_Q8_0;
+        ctx_params.type_v = GGML_TYPE_Q8_0;
+    }
+    LOGi("Q8 KV cache = %d", useQ8KvCache ? 1 : 0);
     ctx_params.no_perf = true;
     _ctx = llama_init_from_model(_model, ctx_params);
     if (!_ctx) {
