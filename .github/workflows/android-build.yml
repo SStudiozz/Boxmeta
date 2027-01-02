@@ -114,6 +114,8 @@ jobs:
           exec > >(tee -a "$RUNNER_TEMP/06-verify-native-outputs.log") 2>&1
           set -x
           test -f Android/src/llama.cpp/CMakeLists.txt
+          test -s Android/src/vulkan-headers/include/vulkan/vulkan.hpp
+          test -s Android/src/spirv-headers/include/spirv/unified1/spirv.hpp
           test -f Android/src/stable-diffusion.cpp/CMakeLists.txt
           test -s Android/src/app/src/main/jniLibs/arm64-v8a/libmobilemoe.so
           test -s Android/src/app/src/main/jniLibs/arm64-v8a/libproot-userland.so

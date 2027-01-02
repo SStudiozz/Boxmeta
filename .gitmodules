@@ -7,3 +7,9 @@
 [submodule "Android/src/whisper.cpp"]
 	path = Android/src/whisper.cpp
 	url = https://github.com/ggerganov/whisper.cpp.git
+[submodule "Android/src/vulkan-headers"]
+	path = Android/src/vulkan-headers
+	url = https://github.com/KhronosGroup/Vulkan-Headers.git
+[submodule "Android/src/spirv-headers"]
+	path = Android/src/spirv-headers
+	url = https://github.com/KhronosGroup/SPIRV-Headers.git

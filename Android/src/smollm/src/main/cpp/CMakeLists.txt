@@ -16,6 +16,28 @@ else()
     set(GGML_VULKAN OFF CACHE BOOL "Disable Vulkan outside Android ARM64" FORCE)
 endif()
 add_subdirectory(../../../../llama.cpp llama.cpp)
+
+# Provide the official, pinned Khronos C++ and SPIR-V headers to ggml-vulkan.
+# Android's NDK supplies the Vulkan loader and C API, but this llama.cpp
+# revision also includes Vulkan-Hpp and SPIR-V C++ headers at compile time.
+if(ANDROID AND ANDROID_ABI STREQUAL "arm64-v8a")
+    set(BOX_VULKAN_HEADERS_INCLUDE_DIR
+        "${CMAKE_CURRENT_LIST_DIR}/../../../../vulkan-headers/include")
+    set(BOX_SPIRV_HEADERS_INCLUDE_DIR
+        "${CMAKE_CURRENT_LIST_DIR}/../../../../spirv-headers/include")
+
+    if(NOT TARGET ggml-vulkan)
+        message(FATAL_ERROR
+            "GGML_VULKAN is enabled, but llama.cpp did not create the ggml-vulkan target.")
+    endif()
+
+    target_include_directories(
+        ggml-vulkan
+        SYSTEM PRIVATE
+        "${BOX_VULKAN_HEADERS_INCLUDE_DIR}"
+        "${BOX_SPIRV_HEADERS_INCLUDE_DIR}"
+    )
+endif()
 set(LLAMA_DIR_RELATIVE "../../../../llama.cpp")
 get_filename_component(LLAMA_DIR ${LLAMA_DIR_RELATIVE} ABSOLUTE)
 
