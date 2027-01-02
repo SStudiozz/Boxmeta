@@ -1300,37 +1300,10 @@ constructor(
         )
       }
     }
-    // llama.cpp-specific controls are only meaningful for imported GGUF models.
-    if (info.fileName.endsWith(".gguf", ignoreCase = true)) {
-      configs.removeAll {
-        it.key == ConfigKeys.ACCELERATOR || it.key == ConfigKeys.VISION_ACCELERATOR
-      }
-      configs.add(
-        NumberSliderConfig(
-          key = ConfigKeys.GPU_LAYERS,
-          sliderMin = 0f,
-          sliderMax = 99f,
-          defaultValue = 99f,
-          valueType = ValueType.INT,
-        )
-      )
-      configs.add(
-        NumberSliderConfig(
-          key = ConfigKeys.MAX_BATCH_SIZE,
-          sliderMin = 32f,
-          sliderMax = 4096f,
-          defaultValue = 256f,
-          valueType = ValueType.INT,
-        )
-      )
-    }
-    if (
-      info.fileName.endsWith(".gguf", ignoreCase = true) ||
-        info.fileName.endsWith(".pte", ignoreCase = true)
-    ) {
-      val threadLimit = Runtime.getRuntime().availableProcessors().coerceIn(
-        1, if (info.fileName.endsWith(".pte", ignoreCase = true)) 4 else 8
-      )
+    // GGUF performance settings are app-wide and live under Settings → GGUF Models.
+    // Keep the per-model CPU thread slider only for imported PTE models.
+    if (info.fileName.endsWith(".pte", ignoreCase = true)) {
+      val threadLimit = Runtime.getRuntime().availableProcessors().coerceIn(1, 4)
       configs.add(
         NumberSliderConfig(
           key = ConfigKeys.CPU_THREADS,
@@ -1340,17 +1313,6 @@ constructor(
           valueType = ValueType.INT,
         )
       )
-      if (info.fileName.endsWith(".gguf", ignoreCase = true)) {
-        configs.add(
-          NumberSliderConfig(
-            key = ConfigKeys.CPU_THREADS_BATCH,
-            sliderMin = 1f,
-            sliderMax = threadLimit.toFloat(),
-            defaultValue = CpuThreadDefaults.batchThreads().coerceAtMost(threadLimit).toFloat(),
-            valueType = ValueType.INT,
-          )
-        )
-      }
     }
     val model =
       Model(
