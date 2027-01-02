@@ -8,25 +8,14 @@ object CceSettings {
   private const val KEY_THRESHOLD = "token_threshold"
   const val DEFAULT_THRESHOLD = 4096
   private const val MIN_THRESHOLD = 512
+  val THRESHOLD_OPTIONS = listOf(512, 1024, 2048, 4096, 6144, 8192, 12288, 16384, 32768)
 
-  fun getTokenThreshold(context: Context, maxTokens: Int? = null): Int {
-    val stored = context.applicationContext
-      .getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-      .getInt(KEY_THRESHOLD, DEFAULT_THRESHOLD)
-      .coerceAtLeast(MIN_THRESHOLD)
-    return if (maxTokens != null && maxTokens > 0) {
-      stored.coerceIn(minOf(MIN_THRESHOLD, maxTokens), maxTokens)
-    } else {
-      stored
-    }
-  }
+  fun getTokenThreshold(context: Context, maxTokens: Int? = null): Int =
+    context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+      .getInt(KEY_THRESHOLD, DEFAULT_THRESHOLD).coerceAtLeast(MIN_THRESHOLD)
 
   fun setTokenThreshold(context: Context, threshold: Int, maxTokens: Int? = null) {
-    val bounded = if (maxTokens != null && maxTokens > 0) {
-      threshold.coerceIn(minOf(MIN_THRESHOLD, maxTokens), maxTokens)
-    } else {
-      threshold.coerceAtLeast(MIN_THRESHOLD)
-    }
+    val bounded = threshold.coerceAtLeast(MIN_THRESHOLD)
     context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
       .edit().putInt(KEY_THRESHOLD, bounded).apply()
   }
