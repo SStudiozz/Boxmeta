@@ -653,6 +653,31 @@ internal object LinuxSandboxManager {
   private fun proot(context: Context) =
     File(context.applicationInfo.nativeLibraryDir, "libproot-userland.so")
 
+  /** Read-only, truthful description of the Linux userspace available to the agent. */
+  fun environmentStatus(context: Context): Map<String, String> {
+    val installed = isInstalled(context)
+    val root = rootFs(context)
+    val cores = availableCpuCores(context)
+    fun executable(path: String): String =
+      if (installed && File(root, path).canExecute()) "available" else "not detected"
+    return linkedMapOf(
+      "environment_type" to "PRoot-based Alpine Linux userspace inside the Android app; not a virtual machine or separate kernel",
+      "linux_installed" to installed.toString(),
+      "workspace_path" to if (installed) "/workspace" else "unavailable until Alpine is installed",
+      "selected_android_workspace_folder" to workspaceName(context),
+      "allowed_cpu_cores" to cores.joinToString(",").ifEmpty { "unknown" },
+      "selected_cpu_core" to selectedCpuCore(context).toString(),
+      "configured_ram_limit_mib" to memoryLimitMiB(context).toString(),
+      "configured_swap_limit_mib" to swapLimitMiB(context).toString(),
+      "python3" to executable("usr/bin/python3"),
+      "git" to executable("usr/bin/git"),
+      "ffmpeg" to executable("usr/bin/ffmpeg"),
+      "headless_chromium" to if (installed) browserStatus(context) else "unavailable until Alpine is installed",
+      "workspace_limit" to "5 GiB",
+      "host_access" to "Android app-private Linux userspace; Android host filesystems are not mounted into /workspace"
+    )
+  }
+
   fun isInstalled(context: Context): Boolean {
     val root = rootFs(context)
     return File(root, ".boxmeta-alpine-version").isFile &&
