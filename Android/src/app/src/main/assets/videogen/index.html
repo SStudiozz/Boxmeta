@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
+<title>Boxmeta · Drishya Tiny</title>
+<style>
+:root{color-scheme:dark;font:15px system-ui,sans-serif;background:#101216;color:#eef0f4}
+*{box-sizing:border-box}body{margin:0;padding:16px;background:#101216}
+h2{font-size:21px;margin:0 0 6px}p{color:#aeb6c2;line-height:1.45}
+.card{background:#191e26;border:1px solid #303744;border-radius:14px;padding:14px;margin:12px 0}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+button{background:#8ab4f8;color:#10151e;border:0;border-radius:10px;padding:11px 15px;font-weight:650}
+button.secondary{background:#303b4d;color:#f2f5fa}button:disabled{opacity:.45}
+progress{width:100%;height:10px;accent-color:#8ab4f8}
+small,.muted{color:#aeb6c2}#sceneList{display:grid;gap:8px}.scene{padding:10px;background:#222a35;border-radius:10px}
+video{width:100%;max-height:60vh;background:#000;border-radius:10px}
+#status{white-space:pre-wrap;overflow-wrap:anywhere}
+</style>
+</head>
+<body>
+<h2>Drishya Tiny · local video generation</h2>
+<p>Runs on this device. The model downloads once into this WebView's local cache. No prompt or generated frame is uploaded.</p>
+<div class="card">
+  <div class="row"><strong>Backend</strong><span id="backend" class="muted">Checking WebGPU / WASM…</span></div>
+  <div class="row"><strong>Model data</strong><span id="total" class="muted">~665 MB plus tokenizer/runtime</span></div>
+  <progress id="downloadProgress" value="0" max="100"></progress>
+  <p id="status">Checking this device…</p>
+  <button id="load">Download / load Drishya Tiny</button>
+</div>
+<div class="card">
+  <strong>Planned scenes</strong>
+  <p class="muted">Each scene is generated as a short clip. The previous clip's last frame conditions the next one.</p>
+  <div id="sceneList"></div>
+  <div class="row" style="margin-top:12px">
+    <label>Steps <select id="steps"><option value="5">5 · fastest</option><option value="8" selected>8 · mobile</option><option value="10">10</option><option value="15">15</option><option value="25">25 · default quality</option></select></label>
+    <label>Seed <input id="seed" type="number" min="0" max="4294967295" value="42" style="width:100px"></label>
+  </div>
+  <div class="row" style="margin-top:12px">
+    <button id="generate" disabled>Generate full video</button>
+    <button id="cancel" class="secondary" disabled>Cancel</button>
+  </div>
+  <progress id="generationProgress" value="0" max="100"></progress>
+  <p id="progressText" class="muted"></p>
+</div>
+<div class="card" id="resultCard" hidden>
+  <strong>Generated video</strong>
+  <p id="resultMeta" class="muted"></p>
+  <video id="preview" controls playsinline></video>
+  <button id="save" style="margin-top:10px">Save WebM to device</button>
+  <p id="saveStatus" class="muted"></p>
+</div>
+<script type="module">
+import { DrishyaWeb, DEFAULT_BASE, generateSequenceWebM } from "./drishya-web.js";
+const $ = id => document.getElementById(id);
+let scenes = [], runtime = null, controller = null, outputBlob = null, outputUrl = null, isLoaded = false;
+const mb = n => (n/1048576).toFixed(0)+" MiB";
+const model = new DrishyaWeb(DEFAULT_BASE);
+window.setScenePlan = value => {
+  scenes = Array.isArray(value) ? value : [];
+  $("sceneList").replaceChildren();
+  scenes.forEach((scene,i) => {
+    const item=document.createElement("div");item.className="scene";
+    const title=document.createElement("strong");title.textContent="Scene "+(i+1)+" · "+(scene.durationSeconds||2)+"s";
+    const body=document.createElement("div");body.textContent=scene.prompt;
+    item.append(title,body);$("sceneList").append(item);
+  });
+  $("generate").disabled=!isLoaded || scenes.length===0;
+  $("status").textContent=scenes.length+" planned scenes received from the local prompt director.";
+};
+(async()=>{
+  try {
+    const capability=await model.plan();
+    $("backend").textContent=capability.webgpu?"WebGPU available · WASM fallback enabled":"WebGPU unavailable · WASM CPU mode";
+    $("total").textContent=mb(capability.totalBytes)+" ONNX weights; tokenizer downloaded separately";
+    $("status").textContent="Ready to download the model. Keep Boxmeta open during generation.";
+  } catch(e) {$("status").textContent="Device check failed: "+(e.message||e);}
+})();
+$("load").onclick=async()=>{
+  $("load").disabled=true;$("status").textContent="Downloading model and tokenizer…";
+  try {
+    const stats=await model.load((loaded,total)=>{
+      $("downloadProgress").value=total?100*loaded/total:0;
+      $("status").textContent="Model download/cache: "+mb(loaded)+" / "+mb(total);
+    });
+    runtime=model;isLoaded=true;$("downloadProgress").value=100;
+    $("backend").textContent=stats.backend;
+    $("status").textContent="Ready · "+stats.backend+" · "+mb(stats.bytes)+" ONNX weights"+(stats.fromCache?" · cached":"");
+    $("generate").disabled=scenes.length===0;
+    $("load").textContent="Model loaded";
+  } catch(e) {
+    console.error(e);$("status").textContent="Model load failed: "+(e.message||e);
+    $("load").disabled=false;
+  }
+};
+$("generate").onclick=async()=>{
+  if(!runtime||!scenes.length)return;
+  controller=new AbortController();$("generate").disabled=true;$("cancel").disabled=false;
+  $("resultCard").hidden=true;$("generationProgress").value=0;
+  const seed=Number($("seed").value)>>>0,steps=Number($("steps").value);
+  const totalFrames=scenes.reduce((sum,s)=>sum+Math.ceil(Number(s.durationSeconds||2)*8)+1,0);
+  try {
+    const result=await generateSequenceWebM(runtime,scenes,{
+      steps,seed,signal:controller.signal,
+      onProgress:(done,total,scene)=>{$("generationProgress").value=100*done/total;$("progressText").textContent="Encoding segment "+(scene+1)+" · "+done+" / "+total+" output frames";},
+      onStep:(scene,step,count,ms)=>{$("progressText").textContent="Scene "+(scene+1)+"/"+scenes.length+" · diffusion step "+step+"/"+count+" · "+(ms/1000).toFixed(1)+"s";},
+      onScene:(done,total,timing,backend)=>{$("progressText").textContent="Finished segment "+done+"/"+total+" · "+backend+" · "+(timing.totalMs/1000).toFixed(1)+"s inference";},
+    });
+    outputBlob=result.blob;
+    if(outputUrl)URL.revokeObjectURL(outputUrl);
+    outputUrl=URL.createObjectURL(outputBlob);
+    $("preview").src=outputUrl;$("resultCard").hidden=false;
+    $("resultMeta").textContent=scenes.length+" segments · "+steps+" steps each · "+result.backend+" · "+(result.blob.size/1048576).toFixed(1)+" MiB WebM";
+    $("progressText").textContent="Complete. Video generated locally.";
+  } catch(e) {
+    $("progressText").textContent=(e.name==="AbortError"?"Cancelled: ":"Generation failed: ")+(e.message||e);
+  } finally {
+    controller=null;$("generate").disabled=!isLoaded || scenes.length===0;$("cancel").disabled=true;
+  }
+};
+$("cancel").onclick=()=>controller?.abort();
+$("save").onclick=async()=>{
+  if(!outputBlob)return;
+  $("save").disabled=true;$("saveStatus").textContent="Preparing local export…";
+  try {
+    if(window.BoxmetaExport){
+      const name="boxmeta-drishya-"+Date.now()+".webm";
+      if(!window.BoxmetaExport.beginExport(name))throw new Error(window.BoxmetaExport.lastError()||"Could not create export file.");
+      const bytes=new Uint8Array(await outputBlob.arrayBuffer()),size=192*1024;
+      for(let i=0;i<bytes.length;i+=size){
+        const piece=bytes.subarray(i,Math.min(i+size,bytes.length));
+        let binary="";for(let j=0;j<piece.length;j++)binary+=String.fromCharCode(piece[j]);
+        if(!window.BoxmetaExport.appendBase64(btoa(binary)))throw new Error(window.BoxmetaExport.lastError()||"Could not write export chunk.");
+        $("saveStatus").textContent="Preparing export "+mb(Math.min(i+size,bytes.length))+" / "+mb(bytes.length);
+        await new Promise(resolve=>setTimeout(resolve,0));
+      }
+      if(!window.BoxmetaExport.finishExport())throw new Error(window.BoxmetaExport.lastError()||"Could not finish export.");
+      $("saveStatus").textContent="Choose a location in Android's save dialog.";
+    } else {
+      const a=document.createElement("a");a.href=outputUrl;a.download="boxmeta-drishya.webm";a.click();
+      $("saveStatus").textContent="Download requested.";
+    }
+  } catch(e){$("saveStatus").textContent="Export failed: "+(e.message||e);}
+  finally{$("save").disabled=false;}
+};
+</script>
+</body>
+</html>
