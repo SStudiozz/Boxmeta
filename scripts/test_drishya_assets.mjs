@@ -49,12 +49,15 @@ const requiredPage = [
   "generateSequenceWebM(runtime,scenes",
   "BoxmetaExport.appendBase64",
   "window.BoxmetaExport.setKeepScreenOn(true)",
-  "CC BY-NC 4.0",
-  "non-commercial use only",
   'stage==="assemble"',
 ];
 for (const token of requiredPage) {
   if (!inlineMatch[1].includes(token)) throw new Error("Generator page is missing required contract: " + token);
+}
+
+const requiredHtml = ["CC BY-NC 4.0", "non-commercial use only"];
+for (const token of requiredHtml) {
+  if (!html.includes(token)) throw new Error("Generator page is missing required disclosure: " + token);
 }
 
 const sequenceStart = runtime.indexOf("export async function generateSequenceWebM(");
