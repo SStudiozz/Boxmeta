@@ -56,6 +56,8 @@ import com.google.ai.edge.gallery.data.ConfigKeys
 import com.google.ai.edge.gallery.data.Model
 import com.google.ai.edge.gallery.data.ModelDownloadStatusType
 import com.google.ai.edge.gallery.data.Task
+import com.google.ai.edge.gallery.runtime.GgufRuntimeSettingsStore
+import com.google.ai.edge.gallery.runtime.LlamaCppModelHelper
 import com.google.ai.edge.gallery.data.convertValueToTargetType
 import com.google.ai.edge.gallery.ui.modelmanager.ModelInitializationStatusType
 import com.google.ai.edge.gallery.ui.modelmanager.ModelManagerViewModel
@@ -86,6 +88,8 @@ fun ModelPageAppBar(
   var showConfigDialog by remember { mutableStateOf(false) }
   val modelManagerUiState by modelManagerViewModel.uiState.collectAsState()
   val context = LocalContext.current
+  var ggufSettings by remember(model.name) { mutableStateOf(GgufRuntimeSettingsStore.read(context)) }
+  val isGgufModel = model.runtimeHelper === LlamaCppModelHelper
   val curDownloadStatus = modelManagerUiState.modelDownloadStatus[model.name]
   val modelInitializationStatus = modelManagerUiState.modelInitializationStatus[model.name]
   val isModelInitializing =
@@ -144,6 +148,24 @@ fun ModelPageAppBar(
     },
     // The config button for the model (if existed).
     actions = {
+      if (isGgufModel) {
+        val useGpu = ggufSettings.gpuLayers != 0
+        androidx.compose.material3.TextButton(
+          onClick = {
+            ggufSettings = ggufSettings.copy(gpuLayers = if (useGpu) 0 else 99)
+            GgufRuntimeSettingsStore.save(context, ggufSettings)
+            modelManagerViewModel.initializeModel(
+              context = context,
+              task = task,
+              model = model,
+              force = true,
+            )
+          },
+          enabled = !isModelInitializing && !inProgress && !modelPreparing,
+        ) {
+          Text(if (useGpu) "GPU" else "CPU")
+        }
+      }
       val downloadSucceeded = curDownloadStatus?.status == ModelDownloadStatusType.SUCCEEDED
       val showConfigButton = model.configs.isNotEmpty() && downloadSucceeded
       val showResetSessionButton = canShowResetSessionButton && downloadSucceeded
