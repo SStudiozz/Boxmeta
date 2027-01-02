@@ -159,7 +159,8 @@ LLMInference::loadModel(const char *model_path, float minP, float temperature, f
                 identity << "box-llama-kv-v3|llama.cpp@408225bb1a63faef725685515cfe583fcc964d09|"
                          << model_path << '|' << modelStat.st_dev << '|' << modelStat.st_ino << '|'
                          << modelStat.st_size << '|' << modelStat.st_mtime << '|' << sampleHash << '|'
-                         << llama_n_ctx(_ctx) << '|' << _nBatch << '|' << nThreads << '|'
+                         << llama_n_ctx(_ctx) << '|' << _nBatch << '|' << nThreads
+                         << "|q8kv=" << (useQ8KvCache ? 1 : 0) << '|'
                          << (_chatTemplate == nullptr ? "" : _chatTemplate) << '|'
                          << _assistantRole;
                 _cacheIdentity = identity.str();
