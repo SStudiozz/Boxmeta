@@ -98,7 +98,12 @@ internal object LinuxSandboxManager {
   fun writeWorkspaceFile(context: Context, requestedPath: String, content: ByteArray): File =
     synchronized(commandLock) {
       require(content.isNotEmpty()) { "The generated file is empty." }
-      require(content.size <= 512 * 1024) { "Generated SVG files are limited to 512 KiB." }
+      val extension = requestedPath.substringAfterLast('.', "").lowercase()
+      val maxBytes = if (extension == "png") 20 * 1024 * 1024 else 512 * 1024
+      require(content.size <= maxBytes) {
+        if (extension == "png") "Generated PNG files are limited to 20 MiB."
+        else "Generated text/SVG files are limited to 512 KiB."
+      }
       val raw = requestedPath.trim().replace('\\', '/')
       require(raw.isNotEmpty() && !raw.contains('\u0000')) { "Provide a workspace-relative path." }
       val relative = Paths.get(raw.removePrefix("/workspace/").removePrefix("./")).normalize()
