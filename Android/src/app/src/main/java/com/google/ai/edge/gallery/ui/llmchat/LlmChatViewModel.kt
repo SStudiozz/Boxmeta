@@ -160,7 +160,7 @@ open class LlmChatViewModelBase() : ChatViewModel() {
                   "name=${message.fileName}; path=/workspace/${message.relativePath}; " +
                   "mime=${message.mimeType}; size_bytes=${message.sizeBytes}; " +
                   "description=${message.description}. " +
-                  "Use readWorkspaceArtifact with this exact path to inspect supported text files before editing. " +
+                  "This is a historical attachment reference, not the file contents. " +
                   "Do not assume a file's contents from its name or description."
               )
           )
