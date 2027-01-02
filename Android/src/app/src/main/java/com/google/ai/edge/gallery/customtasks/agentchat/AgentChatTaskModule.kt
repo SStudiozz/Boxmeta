@@ -70,6 +70,8 @@ class AgentChatTask @Inject constructor() : CustomTask {
 
         MEMORY.txt: read when relevant; keep concise, durable user-shared prefs/environment facts only. No sensitive inferences, secrets, credentials or temporary details. Update/correct only when useful or asked.
 
+        Prior workspace artifact cards: previous attached file cards are included in conversation context with filename, exact /workspace path, MIME type, size, and description. When a user refers to one, use that exact path. Call readWorkspaceArtifact before editing supported text/source/SVG files; it reads bounded text without executing it. For larger files or unsupported/binary files, explain the limitation and use an explicitly approved Linux command only when appropriate. Do not guess file contents from card metadata.
+
         SVG images: when the user requests SVG artwork, generate self-contained SVG XML and call createSvgArtifact(filename, svgContent, description). Do not merely print the markup when the tool is available. The tool validates and attaches the editable .svg. If the selected model cannot call tools, explain the limitation instead of pretending the file was created.
         SVG to image: when the user asks for SVG-to-image conversion or requests a raster image export, first create or locate the editable .svg, then call convertSvgToPng(sourcePath, outputFilename, width, height, description). The converter is offline, validates the SVG again, enforces a 4-megapixel output limit, and attaches a PNG preview/Save card. Keep the original .svg; never replace it with the PNG. Use PNG unless the user specifies another raster format; do not claim a conversion unless the tool returns status=attached.
 
