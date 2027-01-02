@@ -558,7 +558,7 @@ export async function generateSequenceWebM(drishya, scenes, {
       const lastFrameOffset = (frameCount - 1) * H * W * 3;
       previousFrame = rgb.slice(lastFrameOffset, lastFrameOffset + H * W * 3);
       const marked = markedFrames(rgb);
-      for (let frame = 0; frame < frameCount; frame++) {
+      for (let frame = index === 0 ? 0 : 1; frame < frameCount; frame++) {
         if (signal?.aborted) throw new DOMException("Generation cancelled.", "AbortError");
         const blob = await imageDataToBlob(canvas, context, marked[frame]);
         await frameStoreRequest(db, "readwrite", (store) => store.put(blob, index * FRAMES + frame));
@@ -574,10 +574,14 @@ export async function generateSequenceWebM(drishya, scenes, {
     onAssemble(totalFrames);
     // Phase 2: encode the final video at a steady frame cadence after all inference is finished.
     stream = canvas.captureStream(0);
-    const track = stream.getVideoTracks()[0];
-    if (!track || typeof track.requestFrame !== "function") {
-      throw new Error("This WebView cannot manually timestamp video frames; update Android System WebView.");
+    let track = stream.getVideoTracks()[0];
+    const manualFrameCapture = typeof track?.requestFrame === "function";
+    if (!manualFrameCapture) {
+      for (const item of stream.getTracks()) item.stop();
+      stream = canvas.captureStream(fps);
+      track = stream.getVideoTracks()[0];
     }
+    if (!track) throw new Error("This WebView could not create a video capture track.");
     const mimeType = ["video/webm;codecs=vp9", "video/webm;codecs=vp8", "video/webm"]
       .find((type) => MediaRecorder.isTypeSupported(type));
     if (!mimeType) throw new Error("This WebView cannot encode WebM video.");
@@ -603,7 +607,7 @@ export async function generateSequenceWebM(drishya, scenes, {
         context.clearRect(0, 0, W, H);
         context.drawImage(bitmap, 0, 0, W, H);
         bitmap.close();
-        track.requestFrame();
+        if (manualFrameCapture) track.requestFrame();
         encodedFrames++;
         onProgress(totalFrames + encodedFrames, totalFrames * 2, index, "assemble");
         await wait(1000 / fps);
