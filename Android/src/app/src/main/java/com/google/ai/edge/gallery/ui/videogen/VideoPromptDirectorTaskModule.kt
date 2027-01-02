@@ -7,6 +7,7 @@ import androidx.compose.runtime.Composable
 import com.google.ai.edge.gallery.customtasks.common.CustomTask
 import com.google.ai.edge.gallery.customtasks.common.CustomTaskData
 import com.google.ai.edge.gallery.data.Category
+import com.google.ai.edge.gallery.data.Model
 import com.google.ai.edge.gallery.data.Task
 import dagger.Module
 import dagger.Provides
@@ -24,8 +25,20 @@ class VideoPromptDirectorTask @Inject constructor() : CustomTask {
     icon = Icons.Outlined.AutoAwesome,
     description = "Plan longer video ideas as short, ordered prompts using an on-device text model.",
     shortDescription = "Local video scene planning",
-    models = mutableListOf(),
+    models = mutableListOf(
+      Model(
+        name = "Video Prompt Director Entry",
+        displayName = "Open Video Prompt Director",
+        info = "No model download is needed here. The director uses a separately installed local text model.",
+        downloadFileName = "video-prompt-director.stub",
+        localModelFilePathOverride = "/dev/null",
+        bestForTaskIds = listOf("video_prompt_director"),
+        showBenchmarkButton = false,
+        showRunAgainButton = false,
+      ),
+    ),
     newFeature = true,
+    experimental = true,
   )
 
   override fun initializeModelFn(
