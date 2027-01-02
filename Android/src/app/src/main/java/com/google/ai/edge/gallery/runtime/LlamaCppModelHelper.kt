@@ -6,6 +6,7 @@ import android.util.Log
 import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
 import org.json.JSONArray
+import com.google.ai.edge.gallery.data.Accelerator
 import com.google.ai.edge.gallery.data.ConfigKeys
 import com.google.ai.edge.gallery.data.DEFAULT_TEMPERATURE
 import com.google.ai.edge.gallery.data.DEFAULT_TOPK
@@ -69,9 +70,16 @@ object LlamaCppModelHelper : LlmModelHelper {
         )
         val runtimeSettings = GgufRuntimeSettingsStore.read(context)
         val maxBatchSize = runtimeSettings.maxBatchSize.coerceIn(32, 4096)
+        val accelerator = model.getStringConfigValue(
+            key = ConfigKeys.ACCELERATOR,
+            defaultValue = Accelerator.GPU.label,
+        )
+        // CPU explicitly disables offloading. GPU uses the advanced Vulkan layer setting.
         // UI sentinel 99 maps to llama.cpp's -1 ("all available model layers").
-        val gpuLayerSetting = runtimeSettings.gpuLayers.coerceIn(0, 99)
+        val gpuLayerSetting =
+            if (accelerator == Accelerator.CPU.label) 0 else runtimeSettings.gpuLayers.coerceIn(0, 99)
         val numGpuLayers = if (gpuLayerSetting == 99) -1 else gpuLayerSetting
+        Log.i(TAG, "Accelerator=$accelerator, llama.cpp GPU layers=$numGpuLayers")
         val availableThreads = Runtime.getRuntime().availableProcessors().coerceIn(1, 8)
         val numThreads = runtimeSettings.cpuThreads.coerceIn(1, availableThreads)
         val numThreadsBatch = runtimeSettings.cpuThreadsBatch.coerceIn(1, availableThreads)
