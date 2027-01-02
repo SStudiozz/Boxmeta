@@ -262,6 +262,7 @@ fun AgentChatScreen(
     onSkillClicked = { if (!isImportedTextOnlySelected) showSkillManagerBottomSheet = true },
     showImagePicker = !isImportedTextOnlySelected,
     showAudioPicker = !isImportedTextOnlySelected,
+    showDocumentPicker = true,
     composableBelowMessageList = { model ->
       when {
         model.downloadFileName.endsWith(".pte", ignoreCase = true) -> {
