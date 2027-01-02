@@ -292,7 +292,7 @@ private fun loadArtifactPreview(
     }
     message.extension in setOf(
       "md", "markdown", "txt", "text", "json", "csv", "xml", "html", "htm",
-      "py", "js", "ts", "kt", "java", "c", "cc", "cpp", "h", "hpp", "rs", "css",
+      "py", "js", "ts", "kt", "java", "c", "cc", "cpp", "h", "hpp", "rs", "css", "svg",
       "yaml", "yml", "toml", "sh", "log", "sql", "gradle", "properties", "ini", "cfg",
     ) -> {
       val output = ByteArrayOutputStream()
@@ -311,7 +311,7 @@ private fun loadArtifactPreview(
       ArtifactPreviewState.TextPreview(
         content = content,
         markdown = message.extension in setOf("md", "markdown"),
-        html = message.extension in setOf("html", "htm"),
+        html = message.extension in setOf("html", "htm", "svg"),
         truncated = truncated,
       )
     }
