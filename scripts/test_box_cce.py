@@ -55,6 +55,10 @@ def main() -> None:
 
     before_tokens = box_cce._count_messages(messages)
     query = "What deployment export profile was selected?"
+    counted_tokens = box_cce.count_tokens_json(json.dumps(messages, ensure_ascii=False), query)
+    assert counted_tokens == before_tokens + tokenizer.count(query) + 4, (
+        "CCE token-count bridge does not include the pending query"
+    )
     with tempfile.TemporaryDirectory(prefix="box-cce-smoke-") as cache_root:
         compacted = json.loads(
             box_cce.compact_json(
@@ -80,6 +84,25 @@ def main() -> None:
         f"CCE did not compress: {before_tokens} -> {after_tokens} estimated tokens"
     )
     assert len(compacted) < len(messages), "CCE returned the uncompressed transcript"
+
+    # Manual compaction must still run when the chosen auto threshold is above usage.
+    with tempfile.TemporaryDirectory(prefix="box-cce-force-") as cache_root:
+        forced = json.loads(
+            box_cce.compact_json(
+                json.dumps(messages, ensure_ascii=False),
+                query,
+                cache_root,
+                budget=counted_tokens + 10_000,
+                force=True,
+            )
+        )
+    forced_tokens = box_cce._count_messages(forced) + tokenizer.count(query) + 4
+    assert forced_tokens < counted_tokens, (
+        f"manual force-compaction did not reduce context: {counted_tokens} -> {forced_tokens}"
+    )
+    assert "LATEST-KEEP-19" in "\n".join(str(item.get("content", "")) for item in forced), (
+        "manual compaction dropped the newest exchange"
+    )
     print(
         "CCE adapter verified:",
         f"{len(messages)} -> {len(compacted)} messages;",
