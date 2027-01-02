@@ -1,6 +1,8 @@
 package com.google.ai.edge.gallery.ui.videogen
 
+import android.app.Activity
 import android.util.Base64
+import android.view.WindowManager
 import android.webkit.JavascriptInterface
 import android.webkit.WebView
 import android.os.Handler
@@ -17,6 +19,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -41,6 +44,7 @@ private const val VIDEO_ASSET_URL = "https://appassets.androidplatform.net/asset
 private class VideoExportJavascriptInterface(
   private val cacheDir: File,
   private val onExportReady: (File) -> Unit,
+  private val onKeepScreenOn: (Boolean) -> Unit,
 ) {
   private var outputFile: File? = null
   private var output: FileOutputStream? = null
@@ -99,6 +103,11 @@ private class VideoExportJavascriptInterface(
   }
 
   @JavascriptInterface
+  fun setKeepScreenOn(keepAwake: Boolean) {
+    Handler(Looper.getMainLooper()).post { onKeepScreenOn(keepAwake) }
+  }
+
+  @JavascriptInterface
   fun lastError(): String = synchronized(this) { errorMessage }
 }
 
@@ -147,8 +156,19 @@ fun DrishyaVideoGeneratorScreen(
       mapOf("prompt" to it.prompt, "durationSeconds" to it.durationSeconds)
     })
   }
-  val exportBridge = remember(context.cacheDir) {
-    VideoExportJavascriptInterface(context.cacheDir) { file -> exportFile = file }
+  val activity = context as? Activity
+  DisposableEffect(activity) {
+    onDispose { activity?.window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
+  }
+  val exportBridge = remember(context.cacheDir, activity) {
+    VideoExportJavascriptInterface(
+      context.cacheDir,
+      onExportReady = { file -> exportFile = file },
+      onKeepScreenOn = { keepAwake ->
+        if (keepAwake) activity?.window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        else activity?.window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+      },
+    )
   }
   val webClient = remember(context, scenesJson) {
     object : BaseGalleryWebViewClient(context) {
