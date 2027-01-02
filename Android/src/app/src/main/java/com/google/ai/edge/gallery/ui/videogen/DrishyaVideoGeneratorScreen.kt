@@ -1,6 +1,5 @@
 package com.google.ai.edge.gallery.ui.videogen
 
-import android.content.Context
 import android.util.Base64
 import android.webkit.JavascriptInterface
 import android.webkit.WebView
@@ -14,7 +13,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
@@ -38,7 +36,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import androidx.compose.runtime.rememberCoroutineScope
 
-private const val VIDEO_ASSET_URL = "$"+"LOCAL_URL_BASE/assets/videogen/index.html"
+private const val VIDEO_ASSET_URL = "https://appassets.androidplatform.net/assets/videogen/index.html"
 
 /** Receives bounded base64 chunks from the local WebView and writes them to a temporary file. */
 private class VideoExportJavascriptInterface(
@@ -54,9 +52,7 @@ private class VideoExportJavascriptInterface(
   fun beginExport(requestedName: String): Boolean {
     return try {
       output?.close()
-      val safeName = requestedName.substringAfterLast('/').substringAfterLast('\\')
-        .filter { it.isLetterOrDigit() || it == '.' || it == '-' || it == '_' }
-        .take(80).ifBlank { "boxmeta-video.webm" }
+      require(requestedName.isNotBlank()) { "The export filename is empty." }
       val file = File.createTempFile("boxmeta-video-", ".webm", cacheDir)
       outputFile = file
       output = FileOutputStream(file, false)
