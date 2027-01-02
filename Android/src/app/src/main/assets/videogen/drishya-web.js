@@ -505,7 +505,7 @@ function imageDataToBlob(canvas, context, imageData) {
  */
 export async function generateSequenceWebM(drishya, scenes, {
   steps = 10, seed = 42, signal = null, onProgress = () => {}, onScene = () => {},
-  onStep = () => {}, fps = 8,
+  onStep = () => {}, onAssemble = () => {}, fps = 8,
 } = {}) {
   if (!Array.isArray(scenes) || scenes.length === 0) throw new Error("No planned scenes were supplied.");
   if (typeof MediaRecorder === "undefined") throw new Error("MediaRecorder is unavailable in this WebView.");
