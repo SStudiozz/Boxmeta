@@ -106,6 +106,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import com.google.ai.edge.gallery.runtime.KvCacheManager
+import com.google.ai.edge.gallery.runtime.GgufRuntimeSettingsStore
 import com.google.ai.edge.gallery.ui.llmchat.CceSettings
 import com.google.ai.edge.gallery.runtime.LlamaCppModelHelper
 
@@ -138,6 +139,8 @@ fun SettingsDialog(
   ).takeIf { it > 0 } ?: selectedModel.llmMaxToken.takeIf { it > 0 }
   var selectedRenderResolution by remember { mutableStateOf(RenderResolutionSettings.get(context)) }
   var kvCacheEnabled by remember { mutableStateOf(KvCacheManager.isEnabled(context)) }
+  var ggufSettings by remember { mutableStateOf(GgufRuntimeSettingsStore.read(context)) }
+  val ggufThreadLimit = Runtime.getRuntime().availableProcessors().coerceIn(2, 8)
   var cceTokenThreshold by remember { mutableStateOf(CceSettings.getTokenThreshold(context)) }
   LaunchedEffect(selectedMaxTokens) {
     selectedMaxTokens?.let { cceTokenThreshold = CceSettings.getTokenThreshold(context, it) }
@@ -258,6 +261,128 @@ fun SettingsDialog(
                   label = { Text(preset.label) },
                 )
               }
+            }
+          }
+
+          // App-wide llama.cpp / GGUF runtime settings.
+          Column(
+            modifier = Modifier.fillMaxWidth().semantics(mergeDescendants = true) {},
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+          ) {
+            Text(
+              "GGUF Models",
+              style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Medium),
+            )
+            Text(
+              "Advanced llama.cpp settings. Changes apply the next time a GGUF model is loaded.",
+              style = MaterialTheme.typography.bodySmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+
+            Text("Vulkan GPU layers: ${if (ggufSettings.gpuLayers == 99) "All" else ggufSettings.gpuLayers}", style = MaterialTheme.typography.bodyMedium)
+            Text(
+              "0 = CPU only · 1–98 = partial offload · 99 = all layers",
+              style = MaterialTheme.typography.bodySmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Slider(
+              value = ggufSettings.gpuLayers.toFloat(),
+              onValueChange = { ggufSettings = ggufSettings.copy(gpuLayers = it.roundToInt()) },
+              onValueChangeFinished = { GgufRuntimeSettingsStore.save(context, ggufSettings) },
+              valueRange = 0f..99f,
+              steps = 98,
+            )
+
+            Text("Generation CPU threads: ${ggufSettings.cpuThreads}", style = MaterialTheme.typography.bodyMedium)
+            Slider(
+              value = ggufSettings.cpuThreads.coerceIn(1, ggufThreadLimit).toFloat(),
+              onValueChange = { ggufSettings = ggufSettings.copy(cpuThreads = it.roundToInt()) },
+              onValueChangeFinished = { GgufRuntimeSettingsStore.save(context, ggufSettings) },
+              valueRange = 1f..ggufThreadLimit.toFloat(),
+              steps = (ggufThreadLimit - 2).coerceAtLeast(0),
+            )
+
+            Text("Prompt-processing CPU threads: ${ggufSettings.cpuThreadsBatch}", style = MaterialTheme.typography.bodyMedium)
+            Slider(
+              value = ggufSettings.cpuThreadsBatch.coerceIn(1, ggufThreadLimit).toFloat(),
+              onValueChange = { ggufSettings = ggufSettings.copy(cpuThreadsBatch = it.roundToInt()) },
+              onValueChangeFinished = { GgufRuntimeSettingsStore.save(context, ggufSettings) },
+              valueRange = 1f..ggufThreadLimit.toFloat(),
+              steps = (ggufThreadLimit - 2).coerceAtLeast(0),
+            )
+
+            Text("Maximum prompt batch size: ${ggufSettings.maxBatchSize}", style = MaterialTheme.typography.bodyMedium)
+            Slider(
+              value = ggufSettings.maxBatchSize.toFloat(),
+              onValueChange = { ggufSettings = ggufSettings.copy(maxBatchSize = it.roundToInt()) },
+              onValueChangeFinished = { GgufRuntimeSettingsStore.save(context, ggufSettings) },
+              valueRange = 32f..4096f,
+            )
+
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.SpaceBetween,
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              Column(modifier = Modifier.weight(1f)) {
+                Text("Override context size", style = MaterialTheme.typography.bodyMedium)
+                Text(
+                  if (ggufSettings.contextSize == 0) "Use the context length stored in each GGUF model."
+                  else "Override: ${ggufSettings.contextSize} tokens.",
+                  style = MaterialTheme.typography.bodySmall,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+              }
+              androidx.compose.material3.Switch(
+                checked = ggufSettings.contextSize > 0,
+                onCheckedChange = {
+                  ggufSettings = ggufSettings.copy(contextSize = if (it) 2048 else 0)
+                  GgufRuntimeSettingsStore.save(context, ggufSettings)
+                },
+              )
+            }
+            if (ggufSettings.contextSize > 0) {
+              Slider(
+                value = ggufSettings.contextSize.toFloat(),
+                onValueChange = { ggufSettings = ggufSettings.copy(contextSize = it.roundToInt()) },
+                onValueChangeFinished = { GgufRuntimeSettingsStore.save(context, ggufSettings) },
+                valueRange = 512f..8192f,
+              )
+            }
+
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.SpaceBetween,
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              Column(modifier = Modifier.weight(1f)) {
+                Text("Memory mapping (mmap)", style = MaterialTheme.typography.bodyMedium)
+                Text("Recommended for loading model files.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+              }
+              androidx.compose.material3.Switch(
+                checked = ggufSettings.useMmap,
+                onCheckedChange = {
+                  ggufSettings = ggufSettings.copy(useMmap = it)
+                  GgufRuntimeSettingsStore.save(context, ggufSettings)
+                },
+              )
+            }
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.SpaceBetween,
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              Column(modifier = Modifier.weight(1f)) {
+                Text("Lock model pages in memory (mlock)", style = MaterialTheme.typography.bodyMedium)
+                Text("May increase memory pressure; disabled by default.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+              }
+              androidx.compose.material3.Switch(
+                checked = ggufSettings.useMlock,
+                onCheckedChange = {
+                  ggufSettings = ggufSettings.copy(useMlock = it)
+                  GgufRuntimeSettingsStore.save(context, ggufSettings)
+                },
+              )
             }
           }
 
