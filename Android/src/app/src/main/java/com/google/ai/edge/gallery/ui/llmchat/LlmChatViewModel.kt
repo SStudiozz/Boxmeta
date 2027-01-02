@@ -17,6 +17,8 @@
 package com.google.ai.edge.gallery.ui.llmchat
 
 import android.content.Context
+import android.app.ActivityManager
+import android.os.Build
 import android.graphics.Bitmap
 import android.util.Log
 import androidx.lifecycle.viewModelScope
@@ -736,6 +738,9 @@ open class LlmChatViewModelBase() : ChatViewModel() {
                     val generationTps = if (outputTokens >= 0 && generationMs > 0L) {
                       outputTokens * 1000.0 / generationMs
                     } else 0.0
+                    val memoryInfo = ActivityManager.MemoryInfo()
+                    (GalleryApplication.appContext.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager)
+                      ?.getMemoryInfo(memoryInfo)
                     updateLastTextMessageDebugStats(
                       model = model,
                       expectedContent = completedText,
@@ -752,6 +757,12 @@ open class LlmChatViewModelBase() : ChatViewModel() {
                         compactionMs = cceDurationMs,
                         promptTokensPerSecond = promptTps,
                         generationTokensPerSecond = generationTps,
+                        inputCharacters = inferenceInput.length,
+                        outputCharacters = completedText.length,
+                        deviceName = "${Build.MANUFACTURER} ${Build.MODEL}".trim(),
+                        androidVersion = "Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})",
+                        availableRamMb = memoryInfo.availMem / (1024L * 1024L),
+                        totalRamMb = memoryInfo.totalMem / (1024L * 1024L),
                       ),
                     )
                   }
