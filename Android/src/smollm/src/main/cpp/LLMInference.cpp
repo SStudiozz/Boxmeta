@@ -531,10 +531,10 @@ LLMInference::savePersistentCache() {
 void
 LLMInference::prunePersistentCache() {
     if (_cacheDirectory.empty()) return;
-    constexpr off_t MAX_CACHE_BYTES = 512LL * 1024LL * 1024LL;
-    struct CacheEntry { std::string path; off_t size; time_t modified; };
+    constexpr long long MAX_CACHE_BYTES = 512LL * 1024LL * 1024LL;
+    struct CacheEntry { std::string path; long long size; time_t modified; };
     std::vector<CacheEntry> entries;
-    off_t total = 0;
+    long long total = 0;
     DIR *directory = opendir(_cacheDirectory.c_str());
     if (directory == nullptr) return;
     struct dirent *entry;
@@ -576,7 +576,7 @@ LLMInference::prunePersistentCache() {
     }
     struct stat current{};
     if (stat(_cacheFilePath.c_str(), &current) == 0) {
-        off_t currentTotal = current.st_size;
+        long long currentTotal = current.st_size;
         struct stat currentMetadata{};
         if (stat((_cacheFilePath + ".meta").c_str(), &currentMetadata) == 0 &&
             S_ISREG(currentMetadata.st_mode)) {
