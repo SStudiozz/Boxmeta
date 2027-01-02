@@ -14,6 +14,7 @@ data class GgufRuntimeSettings(
     val maxBatchSize: Int = 256,
     val useMmap: Boolean = true,
     val useMlock: Boolean = false,
+    val useQ8KvCache: Boolean = false,
 )
 
 object GgufRuntimeSettingsStore {
@@ -25,6 +26,7 @@ object GgufRuntimeSettingsStore {
     private const val KEY_MAX_BATCH_SIZE = "max_batch_size"
     private const val KEY_USE_MMAP = "use_mmap"
     private const val KEY_USE_MLOCK = "use_mlock"
+    private const val KEY_USE_Q8_KV_CACHE = "use_q8_kv_cache"
 
     fun read(context: Context): GgufRuntimeSettings {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -40,6 +42,7 @@ object GgufRuntimeSettingsStore {
             maxBatchSize = prefs.getInt(KEY_MAX_BATCH_SIZE, 256).coerceIn(32, 4096),
             useMmap = prefs.getBoolean(KEY_USE_MMAP, true),
             useMlock = prefs.getBoolean(KEY_USE_MLOCK, false),
+            useQ8KvCache = prefs.getBoolean(KEY_USE_Q8_KV_CACHE, false),
         )
     }
 
@@ -52,6 +55,7 @@ object GgufRuntimeSettingsStore {
             .putInt(KEY_MAX_BATCH_SIZE, settings.maxBatchSize.coerceIn(32, 4096))
             .putBoolean(KEY_USE_MMAP, settings.useMmap)
             .putBoolean(KEY_USE_MLOCK, settings.useMlock)
+            .putBoolean(KEY_USE_Q8_KV_CACHE, settings.useQ8KvCache)
             .apply()
     }
 }
