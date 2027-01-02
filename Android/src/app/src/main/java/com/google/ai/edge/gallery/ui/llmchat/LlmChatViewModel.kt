@@ -193,6 +193,9 @@ open class LlmChatViewModelBase() : ChatViewModel() {
       systemText.removePrefix(originalSystem).trim()
     } else systemText.trim()
 
+    val preservedArtifactMessages = _uiState.value.messagesByModel[model.name].orEmpty()
+      .filterIsInstance<ChatMessageArtifact>()
+
     val compactedMessages = mutableListOf<ChatMessageText>()
     if (memory.isNotBlank()) {
       compactedMessages.add(ChatMessageText(
@@ -240,7 +243,7 @@ open class LlmChatViewModelBase() : ChatViewModel() {
       }
     }
     // Update the live UI only after the durable transcript replacement succeeds.
-    replaceAllMessages(model, compactedMessages)
+    replaceAllMessages(model, compactedMessages + preservedArtifactMessages)
     return CceCompactor.countTokens(GalleryApplication.appContext, buildContextHistoryJson(model))
   }
 
