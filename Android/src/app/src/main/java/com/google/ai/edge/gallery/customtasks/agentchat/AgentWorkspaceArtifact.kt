@@ -32,6 +32,7 @@ internal fun describeWorkspaceArtifact(
   val file = LinuxSandboxManager.workspaceArtifactFile(context, normalized.toString())
   val extension = file.extension.lowercase()
   val mimeType = MimeTypeMap.getSingleton().getMimeTypeFromExtension(extension) ?: when (extension) {
+    "svg" -> "image/svg+xml"
     "md", "markdown" -> "text/markdown"
     "json" -> "application/json"
     "csv" -> "text/csv"
