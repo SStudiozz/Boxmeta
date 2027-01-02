@@ -554,7 +554,7 @@ export async function generateSequenceWebM(drishya, scenes, {
         const blob = await imageDataToBlob(canvas, context, marked[frame]);
         await frameStoreRequest(db, "readwrite", (store) => store.put(blob, index * FRAMES + frame));
         storedFrames++;
-        onProgress(storedFrames, totalFrames, index);
+        onProgress(storedFrames, totalFrames * 2, index, "prepare");
       }
       onScene(index + 1, scenes.length, result.timings, drishya.stats.backend);
       // Drop references to the scene's decoded frames before starting the next inference pass.
@@ -562,6 +562,7 @@ export async function generateSequenceWebM(drishya, scenes, {
     }
 
     if (signal?.aborted) throw new DOMException("Generation cancelled.", "AbortError");
+    onAssemble(totalFrames);
     // Phase 2: encode the final video at a steady frame cadence after all inference is finished.
     stream = canvas.captureStream(0);
     const track = stream.getVideoTracks()[0];
@@ -595,7 +596,7 @@ export async function generateSequenceWebM(drishya, scenes, {
         bitmap.close();
         track.requestFrame();
         encodedFrames++;
-        onProgress(encodedFrames, totalFrames, index);
+        onProgress(totalFrames + encodedFrames, totalFrames * 2, index, "assemble");
         await wait(1000 / fps);
       }
     }
