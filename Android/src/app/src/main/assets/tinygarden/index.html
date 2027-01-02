@@ -64,7 +64,11 @@ limitations under the License.
     if (!logicalSize) {
       logicalSize = { width: this.width, height: this.height };
       logicalCanvasSizes.set(this, logicalSize);
-      if (type === "2d") {
+      const scaledContext =
+        type === "2d" || type === "webgl" || type === "webgl2" || type === "experimental-webgl";
+      if (scaledContext) {
+        // Lowering backing dimensions reduces the actual raster/drawing-buffer workload.
+        // CSS layout remains unchanged, so the browser scales the result for display.
         this.width = Math.max(1, Math.round(logicalSize.width * scale));
         this.height = Math.max(1, Math.round(logicalSize.height * scale));
       }

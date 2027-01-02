@@ -5,6 +5,7 @@ import androidx.room.Delete
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import androidx.room.Transaction
 import com.google.ai.edge.gallery.data.local.entities.Message
 import kotlinx.coroutines.flow.Flow
 
@@ -27,4 +28,11 @@ interface MessageDao {
 
     @Query("DELETE FROM messages WHERE conversationId = :conversationId")
     suspend fun deleteAllForConversation(conversationId: String)
+
+    /** Replace a compacted transcript atomically so a crash cannot leave a half-empty chat. */
+    @Transaction
+    suspend fun replaceAllForConversation(conversationId: String, messages: List<Message>) {
+        deleteAllForConversation(conversationId)
+        if (messages.isNotEmpty()) insertAll(messages)
+    }
 }

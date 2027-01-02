@@ -12,7 +12,20 @@ object CceCompactor {
   private const val TAG = "BoxCceCompactor"
   private val lock = Any()
 
-  fun compact(context: Context, messagesJson: String, latestQuery: String, tokenThreshold: Int): String =
+  fun countTokens(context: Context, messagesJson: String, latestQuery: String = ""): Int =
+    synchronized(lock) {
+      if (!Python.isStarted()) Python.start(AndroidPlatform(context.applicationContext))
+      val module = Python.getInstance().getModule("box_cce")
+      module.callAttr("count_tokens_json", messagesJson, latestQuery).toString().toInt()
+    }
+
+  fun compact(
+    context: Context,
+    messagesJson: String,
+    latestQuery: String,
+    tokenThreshold: Int,
+    force: Boolean = false,
+  ): String =
     synchronized(lock) {
       try {
         if (!Python.isStarted()) Python.start(AndroidPlatform(context.applicationContext))
@@ -25,6 +38,7 @@ object CceCompactor {
           latestQuery,
           context.cacheDir.absolutePath,
           tokenThreshold.coerceAtLeast(512),
+          force,
         ).toString()
         JSONArray(result)
         Log.i(TAG, "CCE compacted conversation history at threshold=$tokenThreshold tokens")

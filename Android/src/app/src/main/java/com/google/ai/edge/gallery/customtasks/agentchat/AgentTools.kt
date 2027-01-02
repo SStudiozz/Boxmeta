@@ -16,6 +16,10 @@
 package com.google.ai.edge.gallery.customtasks.agentchat
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import com.caverock.androidsvg.SVG
+import java.io.ByteArrayOutputStream
 import android.util.Log
 import com.google.ai.edge.gallery.common.AgentAction
 import com.google.ai.edge.gallery.common.AskInfoAgentAction
@@ -90,6 +94,57 @@ class AgentTools() : ToolSet {
     synchronized(artifactLock) {
       pendingWorkspaceArtifacts.toList().also { pendingWorkspaceArtifacts.clear() }
     }
+
+  @Tool(
+    description = "Read the contents of a text file explicitly attached as a workspace artifact in this chat. " +
+      "Use the exact /workspace path from the artifact card or conversation context before editing a previously attached project file. " +
+      "Read-only: does not execute the file. Restricted to regular text/source/SVG files inside /workspace; symlinks and binary files are rejected. " +
+      "Content is capped at 32,000 characters."
+  )
+  fun readWorkspaceArtifact(
+    @ToolParam(description = "Exact workspace-relative path from the attached file card, for example projects/output/game.js.")
+    path: String,
+  ): Map<String, String> {
+    if (!::context.isInitialized || !LinuxSandboxManager.isInstalled(context)) {
+      return mapOf("status" to "error", "error" to "The Agent Linux workspace is not installed.")
+    }
+    return try {
+      val file = LinuxSandboxManager.workspaceArtifactFile(context, path)
+      val textExtensions = setOf(
+        "txt", "text", "md", "markdown", "json", "csv", "xml", "html", "htm",
+        "py", "js", "mjs", "cjs", "ts", "tsx", "jsx", "kt", "kts", "java",
+        "c", "cc", "cpp", "h", "hpp", "rs", "go", "swift", "css", "scss",
+        "yaml", "yml", "toml", "sh", "log", "sql", "gradle", "properties",
+        "ini", "cfg", "svg",
+      )
+      require(file.extension.lowercase() in textExtensions) {
+        "This artifact is not a supported text file. Image/PDF/binary artifacts cannot be read as text."
+      }
+      require(file.length() in 1..(256L * 1024L)) {
+        "Text artifact must be between 1 byte and 256 KiB. Use an approved Linux command for larger files."
+      }
+      val bytes = file.readBytes()
+      require(bytes.none { it == 0.toByte() }) { "This appears to be a binary file, not UTF-8 text." }
+      val decoded = bytes.toString(Charsets.UTF_8)
+      val truncated = decoded.length > 32_000
+      val content = if (truncated) {
+        decoded.take(31_940) + "\n\n[Content truncated at 32,000 characters]"
+      } else {
+        decoded
+      }
+      mapOf(
+        "status" to "read",
+        "file_name" to file.name,
+        "workspace_path" to "/workspace/" + path.trim().removePrefix("/workspace/"),
+        "size_bytes" to file.length().toString(),
+        "truncated" to truncated.toString(),
+        "content" to content,
+      )
+    } catch (error: Exception) {
+      Log.w(TAG, "Could not read workspace artifact", error)
+      mapOf("status" to "error", "error" to (error.message ?: "Unable to read this workspace artifact."))
+    }
+  }
 
   /** Loads skill. */
   @Tool(description = "Loads a skill.")
@@ -297,6 +352,210 @@ class AgentTools() : ToolSet {
           "result" to "failed",
         )
       }
+    }
+  }
+
+  @Tool(
+    description = "Create a self-contained, editable SVG illustration from the SVG markup you generate. " +
+      "Use this for user requests to generate SVG images. Provide valid SVG XML with a viewBox; " +
+      "use inline shapes, paths, text and gradients. External files, scripts, event handlers, " +
+      "foreignObject and network references are rejected. The validated .svg is saved under the private workspace at " +
+      "projects/generated-svg and queued as a native chat file card with preview and Save action."
+  )
+  fun createSvgArtifact(
+    @ToolParam(description = "Filename without a path, using letters, numbers, hyphens or underscores.")
+    filename: String,
+    @ToolParam(description = "Complete self-contained SVG XML markup.")
+    svgContent: String,
+    @ToolParam(description = "Short description of the generated illustration.")
+    description: String,
+  ): Map<String, String> {
+    if (!::context.isInitialized) {
+      return mapOf("status" to "error", "error" to "Agent context has not been initialized.")
+    }
+    return try {
+      validateGeneratedSvg(svgContent)
+      val baseName = filename.trim().removeSuffix(".svg")
+      require(Regex("[A-Za-z0-9][A-Za-z0-9_-]{0,59}").matches(baseName)) {
+        "Filename must contain 1-60 letters, numbers, hyphens or underscores."
+      }
+      val relativePath = "projects/generated-svg/$baseName.svg"
+      LinuxSandboxManager.writeWorkspaceFile(context, relativePath, svgContent.toByteArray(Charsets.UTF_8))
+      val artifact = describeWorkspaceArtifact(
+        context,
+        relativePath,
+        description.ifBlank { "Generated editable SVG illustration." },
+      )
+      synchronized(artifactLock) {
+        pendingWorkspaceArtifacts.removeAll { it.relativePath == artifact.relativePath }
+        pendingWorkspaceArtifacts.add(artifact)
+      }
+      mapOf(
+        "status" to "attached",
+        "file_name" to artifact.fileName,
+        "workspace_path" to "/workspace/" + artifact.relativePath,
+        "size_bytes" to artifact.sizeBytes.toString(),
+        "message" to "Validated SVG saved and queued as a native chat attachment."
+      )
+    } catch (error: Exception) {
+      Log.w(TAG, "Could not create SVG artifact", error)
+      mapOf("status" to "error", "error" to (error.message ?: "SVG generation failed."))
+    }
+  }
+
+  @Tool(
+    description = "Convert an existing self-contained SVG in the private /workspace into a PNG image offline. " +
+      "Use after createSvgArtifact when the user requests an image/raster export. " +
+      "The original SVG is preserved; the PNG is separately attached with image preview and Save action. " +
+      "Source paths must remain inside /workspace. Dimensions are limited to 2048x2048 and four megapixels."
+  )
+  fun convertSvgToPng(
+    @ToolParam(description = "Workspace-relative path to the source .svg file, for example projects/generated-svg/illustration.svg.")
+    sourcePath: String,
+    @ToolParam(description = "Output filename without a path or extension, using letters, numbers, hyphens or underscores.")
+    outputFilename: String,
+    @ToolParam(description = "Output image width in pixels, from 1 to 2048.")
+    width: Int,
+    @ToolParam(description = "Output image height in pixels, from 1 to 2048.")
+    height: Int,
+    @ToolParam(description = "Short description of the converted PNG image.")
+    description: String,
+  ): Map<String, String> {
+    if (!::context.isInitialized) {
+      return mapOf("status" to "error", "error" to "Agent context has not been initialized.")
+    }
+    var bitmap: Bitmap? = null
+    return try {
+      require(sourcePath.trim().endsWith(".svg", ignoreCase = true)) {
+        "The source file must have an .svg extension."
+      }
+      require(width in 1..2048 && height in 1..2048 && width.toLong() * height.toLong() <= 4_194_304L) {
+        "PNG dimensions must be at most 2048x2048 and no more than 4 megapixels."
+      }
+      val baseName = outputFilename.trim().removeSuffix(".png")
+      require(Regex("[A-Za-z0-9][A-Za-z0-9_-]{0,59}").matches(baseName)) {
+        "Output filename must contain 1-60 letters, numbers, hyphens or underscores."
+      }
+      val sourceFile = LinuxSandboxManager.workspaceArtifactFile(context, sourcePath)
+      require(sourceFile.length() in 1..(512L * 1024L)) {
+        "The source SVG must be between 1 byte and 512 KiB."
+      }
+      val svgText = sourceFile.readText(Charsets.UTF_8)
+      validateGeneratedSvg(svgText)
+
+      val svg = SVG.getFromString(svgText)
+      bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+      val picture = svg.renderToPicture(width, height)
+      Canvas(bitmap!!).drawPicture(picture)
+      val pngBytes = ByteArrayOutputStream().use { output ->
+        check(bitmap!!.compress(Bitmap.CompressFormat.PNG, 100, output)) {
+          "Android could not encode the PNG image."
+        }
+        output.toByteArray()
+      }
+      val relativePath = "projects/generated-svg/$baseName.png"
+      LinuxSandboxManager.writeWorkspaceFile(context, relativePath, pngBytes)
+      val artifact = describeWorkspaceArtifact(
+        context,
+        relativePath,
+        description.ifBlank { "PNG raster export of ${sourceFile.name}; the editable SVG is preserved." },
+      )
+      synchronized(artifactLock) {
+        pendingWorkspaceArtifacts.removeAll { it.relativePath == artifact.relativePath }
+        pendingWorkspaceArtifacts.add(artifact)
+      }
+      mapOf(
+        "status" to "attached",
+        "file_name" to artifact.fileName,
+        "workspace_path" to "/workspace/" + artifact.relativePath,
+        "size_bytes" to artifact.sizeBytes.toString(),
+        "width" to width.toString(),
+        "height" to height.toString(),
+        "source_svg" to "/workspace/" + sourcePath.trim().removePrefix("/workspace/"),
+        "message" to "PNG conversion completed offline. The original SVG remains editable.",
+      )
+    } catch (error: Exception) {
+      Log.w(TAG, "Could not convert SVG to PNG", error)
+      mapOf("status" to "error", "error" to (error.message ?: "SVG-to-PNG conversion failed."))
+    } finally {
+      bitmap?.recycle()
+    }
+  }
+
+  private fun validateGeneratedSvg(source: String) {
+    require(source.isNotBlank() && source.toByteArray(Charsets.UTF_8).size <= 512 * 1024) {
+      "SVG content must be between 1 byte and 512 KiB."
+    }
+    val lower = source.lowercase()
+    require(!lower.contains("<!doctype") && !lower.contains("<!entity")) {
+      "SVG document types and custom entities are not allowed."
+    }
+    val factory = javax.xml.parsers.DocumentBuilderFactory.newInstance().apply {
+      isNamespaceAware = true
+      isXIncludeAware = false
+      isExpandEntityReferences = false
+      setFeature("http://apache.org/xml/features/disallow-doctype-decl", true)
+      setFeature("http://xml.org/sax/features/external-general-entities", false)
+      setFeature("http://xml.org/sax/features/external-parameter-entities", false)
+      setFeature("http://apache.org/xml/features/nonvalidating/load-external-dtd", false)
+    }
+    val builder = factory.newDocumentBuilder().apply {
+      setEntityResolver { _, _ -> org.xml.sax.InputSource(java.io.StringReader("")) }
+    }
+    val document = builder.parse(org.xml.sax.InputSource(java.io.StringReader(source)))
+    val root = document.documentElement ?: error("SVG has no root element.")
+    require(root.localName == "svg" || root.nodeName.substringAfter(':') == "svg") {
+      "The document root must be an <svg> element."
+    }
+    val forbiddenElements = setOf("script", "foreignobject", "iframe", "object", "embed")
+    val nodes = document.getElementsByTagName("*")
+    for (index in 0 until nodes.length) {
+      val element = nodes.item(index) as? org.w3c.dom.Element ?: continue
+      val tag = (element.localName ?: element.tagName.substringAfter(':')).lowercase()
+      require(tag !in forbiddenElements) { "SVG element <$tag> is not allowed." }
+      val attributes = element.attributes
+      for (attributeIndex in 0 until attributes.length) {
+        val attribute = attributes.item(attributeIndex)
+        val name = (attribute.localName ?: attribute.nodeName.substringAfter(':')).lowercase()
+        val value = attribute.nodeValue.trim()
+        require(!name.startsWith("on")) { "SVG event-handler attributes are not allowed." }
+        if (name in setOf("href", "src")) {
+          require(value.isEmpty() || value.startsWith("#")) {
+            "SVG references must be local fragment references; external resources are blocked."
+          }
+        }
+        require(!Regex("(?i)javascript:|data:|https?:|file:|@import|expression\\s*\\(").containsMatchIn(value)) {
+          "SVG contains an unsafe resource or script expression."
+        }
+        val urlReferences = Regex("(?i)url\\(([^)]*)\\)").findAll(value)
+        require(urlReferences.all { match ->
+          match.groupValues[1].trim().trim('\'', '"').startsWith("#")
+        }) { "SVG paint references must point to local fragment IDs." }
+      }
+    }
+  }
+
+  @Tool(
+    description = "Read-only inspection of Boxmeta's actual Linux environment. " +
+      "Call this before answering questions about your VM, Linux sandbox, installed tools, " +
+      "workspace, CPU/RAM limits or headless browser. It reports facts from the device; " +
+      "it does not install or start Linux or Chromium and does not require command approval. " +
+      "Be truthful: this is a PRoot Alpine Linux userspace, not a virtual machine or separate kernel. " +
+      "If Linux is not installed, say so and explain that the user must install it from the Agent Linux panel. " +
+      "If installed, use linuxShell for further read-only exploration or project work; each shell command " +
+      "still requires the user's approval."
+  )
+  fun linuxEnvironment(): Map<String, String> {
+    if (!::context.isInitialized) {
+      return mapOf("status" to "unavailable", "reason" to "Agent context has not been initialized.")
+    }
+    return try {
+      mapOf("status" to "inspected") + LinuxSandboxManager.environmentStatus(context)
+    } catch (error: Exception) {
+      mapOf(
+        "status" to "inspection_error",
+        "reason" to (error.message ?: "Could not inspect Linux environment.")
+      )
     }
   }
 

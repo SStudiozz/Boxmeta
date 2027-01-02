@@ -119,6 +119,7 @@ open class ChatMessageText(
   override val accelerator: String = "",
   override val hideSenderLabel: Boolean = false,
   var data: Any? = null,
+  var debugStats: InferenceDebugStats? = null,
 ) :
   ChatMessage(
     type = ChatMessageType.TEXT,
@@ -137,9 +138,33 @@ open class ChatMessageText(
       llmBenchmarkResult = llmBenchmarkResult,
       hideSenderLabel = hideSenderLabel,
       data = data,
+      debugStats = debugStats,
     )
   }
 }
+
+/** Measured diagnostics for one completed assistant response. */
+data class InferenceDebugStats(
+  val modelName: String,
+  val runtimeName: String,
+  val accelerator: String,
+  val promptTokens: Int,
+  val outputTokens: Int,
+  val timeToFirstTokenMs: Long,
+  val totalInferenceMs: Long,
+  val generationMs: Long,
+  val preparationMs: Long,
+  val compactionMs: Long,
+  val promptTokensPerSecond: Double,
+  val generationTokensPerSecond: Double,
+  val inputCharacters: Int,
+  val outputCharacters: Int,
+  val deviceName: String,
+  val androidVersion: String,
+  val availableRamMb: Long,
+  val totalRamMb: Long,
+  val measuredAtEpochMs: Long = System.currentTimeMillis(),
+)
 
 /** Chat message for images. */
 class ChatMessageImage(

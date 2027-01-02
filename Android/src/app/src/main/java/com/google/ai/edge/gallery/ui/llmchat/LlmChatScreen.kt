@@ -26,12 +26,20 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -56,6 +64,9 @@ import com.google.ai.edge.gallery.ui.common.chat.SendMessageTrigger
 import com.google.ai.edge.gallery.ui.modelmanager.ModelManagerViewModel
 import com.google.ai.edge.gallery.ui.theme.emptyStateContent
 import com.google.ai.edge.gallery.ui.theme.emptyStateTitle
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 
 private const val TAG = "AGLlmChatScreen"
 
@@ -323,29 +334,37 @@ fun ChatViewWrapper(
 
 @Composable
 private fun ContextWindowIndicator(model: Model, viewModel: LlmChatViewModelBase) {
+  val context = LocalContext.current
   val uiState by viewModel.uiState.collectAsState()
-  val messages = uiState.messagesByModel[model.name] ?: return
+  val messages = uiState.messagesByModel[model.name].orEmpty()
+  val isCompacting by viewModel.isCompactingContext.collectAsState()
+  val compactionStatus by viewModel.contextCompactionStatus.collectAsState()
+  var contextTokens by remember(model.name) { mutableStateOf(0) }
+  var threshold by remember(context) {
+    mutableStateOf(CceSettings.getTokenThreshold(context))
+  }
+  var thresholdMenuExpanded by remember { mutableStateOf(false) }
 
-  val totalChars = messages
-    .filter { it.type == ChatMessageType.TEXT }
-    .sumOf { (it as? ChatMessageText)?.content?.length ?: 0 }
-
-  val maxTokens = model.configValues[ConfigKeys.MAX_TOKENS.label]
-    ?.toString()?.toIntOrNull()?.takeIf { it > 0 }
-    ?: model.llmMaxToken.takeIf { it > 0 }
-    ?: 1024
-  val estimatedTokens = (totalChars / 4).coerceAtMost(maxTokens)
-  val fraction = (estimatedTokens.toFloat() / maxTokens).coerceIn(0f, 1f)
-  if (estimatedTokens == 0) return
-
-  val color = when {
-    fraction > 0.85f -> MaterialTheme.colorScheme.error
-    fraction > 0.65f -> MaterialTheme.colorScheme.tertiary
-    else -> MaterialTheme.colorScheme.primary
+  // Count with the same tokenizer used by CCE. Debounce streamed updates so Python
+  // tokenization does not run for every tiny generation chunk.
+  LaunchedEffect(messages, model.name, threshold, uiState.inProgress) {
+    // Do not run a second tokenizer while the model is decoding. Recount once
+    // generation finishes so prompt-token accounting cannot steal CPU from decode.
+    if (uiState.inProgress) return@LaunchedEffect
+    delay(300)
+    contextTokens = withContext(Dispatchers.Default) {
+      viewModel.estimateContextTokens(model)
+    }
   }
 
+  val fraction = (contextTokens.toFloat() / threshold.coerceAtLeast(1)).coerceIn(0f, 1f)
+  val thresholdReached = contextTokens >= threshold
+  val color = if (thresholdReached) MaterialTheme.colorScheme.error
+    else MaterialTheme.colorScheme.primary
+
   Column(
-    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 2.dp),
+    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+    verticalArrangement = Arrangement.spacedBy(4.dp),
   ) {
     LinearProgressIndicator(
       progress = { fraction },
@@ -358,14 +377,64 @@ private fun ContextWindowIndicator(model: Model, viewModel: LlmChatViewModelBase
       horizontalArrangement = Arrangement.SpaceBetween,
     ) {
       Text(
-        "Context",
+        "Context usage · CCE tokenizer",
         style = MaterialTheme.typography.labelSmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
       )
       Text(
-        "~$estimatedTokens / $maxTokens tokens",
+        "$contextTokens / $threshold tokens",
         style = MaterialTheme.typography.labelSmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+        color = if (thresholdReached) MaterialTheme.colorScheme.error
+          else MaterialTheme.colorScheme.onSurfaceVariant,
+      )
+    }
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      horizontalArrangement = Arrangement.spacedBy(8.dp),
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      Box {
+        FilledTonalButton(
+          onClick = { thresholdMenuExpanded = true },
+          enabled = !isCompacting,
+        ) {
+          Text("Auto compact at $threshold")
+        }
+        DropdownMenu(
+          expanded = thresholdMenuExpanded,
+          onDismissRequest = { thresholdMenuExpanded = false },
+        ) {
+          CceSettings.THRESHOLD_OPTIONS.forEach { option ->
+            DropdownMenuItem(
+              text = { Text("$option tokens") },
+              onClick = {
+                threshold = option
+                CceSettings.setTokenThreshold(context, option)
+                thresholdMenuExpanded = false
+              },
+            )
+          }
+        }
+      }
+      Button(
+        onClick = { viewModel.compactContextNow(model) },
+        enabled = messages.isNotEmpty() && !uiState.inProgress && !isCompacting,
+      ) {
+        Text(if (isCompacting) "Compacting…" else "Compact now")
+      }
+    }
+    if (thresholdReached) {
+      Text(
+        "Threshold reached — automatic compaction runs before the next response.",
+        style = MaterialTheme.typography.labelSmall,
+        color = MaterialTheme.colorScheme.error,
+      )
+    }
+    if (compactionStatus.isNotBlank()) {
+      Text(
+        compactionStatus,
+        style = MaterialTheme.typography.labelSmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
       )
     }
   }

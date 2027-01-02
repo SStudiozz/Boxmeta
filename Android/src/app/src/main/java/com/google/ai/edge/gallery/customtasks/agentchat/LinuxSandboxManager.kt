@@ -94,6 +94,67 @@ internal object LinuxSandboxManager {
     }
   }
 
+  /** Atomically write a bounded file beneath the private workspace without following symlinks. */
+  fun writeWorkspaceFile(context: Context, requestedPath: String, content: ByteArray): File =
+    synchronized(commandLock) {
+      require(content.isNotEmpty()) { "The generated file is empty." }
+      val extension = requestedPath.substringAfterLast('.', "").lowercase()
+      val maxBytes = if (extension == "png") 20 * 1024 * 1024 else 512 * 1024
+      require(content.size <= maxBytes) {
+        if (extension == "png") "Generated PNG files are limited to 20 MiB."
+        else "Generated text/SVG files are limited to 512 KiB."
+      }
+      val raw = requestedPath.trim().replace('\\', '/')
+      require(raw.isNotEmpty() && !raw.contains('\u0000')) { "Provide a workspace-relative path." }
+      val relative = Paths.get(raw.removePrefix("/workspace/").removePrefix("./")).normalize()
+      require(!relative.isAbsolute && relative.toString().isNotBlank() && !relative.startsWith("..")) {
+        "The output path must stay inside /workspace."
+      }
+      val workspaceRoot = workspace(context)
+      check(workspaceRoot.exists() || workspaceRoot.mkdirs()) { "Cannot create the private workspace directory." }
+      val root = workspaceRoot.canonicalFile.toPath()
+      check(Files.isDirectory(root)) { "The private workspace directory is unavailable." }
+      val target = root.resolve(relative).normalize()
+      require(target.startsWith(root) && target != root) { "The output path escapes /workspace." }
+
+      val parent = target.parent ?: error("The output file needs a parent directory.")
+      var current = root
+      for (part in root.relativize(parent)) {
+        current = current.resolve(part)
+        check(!Files.isSymbolicLink(current)) { "Output paths cannot follow symbolic links." }
+        if (!Files.exists(current, LinkOption.NOFOLLOW_LINKS)) {
+          check(current.toFile().mkdir()) { "Cannot create output directory: $current" }
+        }
+        check(Files.isDirectory(current, LinkOption.NOFOLLOW_LINKS)) {
+          "An output path component is not a directory."
+        }
+      }
+      check(!Files.isSymbolicLink(target)) { "Cannot overwrite a symbolic link." }
+      if (Files.exists(target, LinkOption.NOFOLLOW_LINKS)) {
+        check(Files.isRegularFile(target, LinkOption.NOFOLLOW_LINKS)) {
+          "The output path already exists and is not a regular file."
+        }
+      }
+      val temp = File(parent.toFile(), ".${target.fileName}.tmp-${UUID.randomUUID()}")
+      try {
+        FileOutputStream(temp).use { it.write(content); it.fd.sync() }
+        val canonicalParent = parent.toFile().canonicalFile.toPath()
+        check(canonicalParent.startsWith(root)) { "The output directory resolves outside /workspace." }
+        java.nio.file.Files.move(
+          temp.toPath(),
+          target,
+          java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+        )
+      } finally {
+        temp.delete()
+      }
+      val output = target.toFile().canonicalFile
+      check(output.toPath().startsWith(root) && Files.isRegularFile(output.toPath(), LinkOption.NOFOLLOW_LINKS)) {
+        "The generated file could not be verified inside /workspace."
+      }
+      output
+    }
+
   /**
    * Resolve a regular file inside the mirrored /workspace only. Absolute /workspace paths and
    * relative paths are accepted; traversal and symlink components are rejected.
@@ -652,6 +713,31 @@ internal object LinuxSandboxManager {
   }
   private fun proot(context: Context) =
     File(context.applicationInfo.nativeLibraryDir, "libproot-userland.so")
+
+  /** Read-only, truthful description of the Linux userspace available to the agent. */
+  fun environmentStatus(context: Context): Map<String, String> {
+    val installed = isInstalled(context)
+    val root = rootFs(context)
+    val cores = availableCpuCores(context)
+    fun executable(path: String): String =
+      if (installed && File(root, path).canExecute()) "available" else "not detected"
+    return linkedMapOf(
+      "environment_type" to "PRoot-based Alpine Linux userspace inside the Android app; not a virtual machine or separate kernel",
+      "linux_installed" to installed.toString(),
+      "workspace_path" to if (installed) "/workspace" else "unavailable until Alpine is installed",
+      "selected_android_workspace_folder" to workspaceName(context),
+      "allowed_cpu_cores" to cores.joinToString(",").ifEmpty { "unknown" },
+      "selected_cpu_core" to selectedCpuCore(context).toString(),
+      "configured_ram_limit_mib" to memoryLimitMiB(context).toString(),
+      "configured_swap_limit_mib" to swapLimitMiB(context).toString(),
+      "python3" to executable("usr/bin/python3"),
+      "git" to executable("usr/bin/git"),
+      "ffmpeg" to executable("usr/bin/ffmpeg"),
+      "headless_chromium" to if (installed) browserStatus(context) else "unavailable until Alpine is installed",
+      "workspace_limit" to "5 GiB",
+      "host_access" to "Android app-private Linux userspace; Android host filesystems are not mounted into /workspace"
+    )
+  }
 
   fun isInstalled(context: Context): Boolean {
     val root = rootFs(context)

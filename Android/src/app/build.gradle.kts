@@ -114,6 +114,8 @@ dependencies {
   implementation(libs.androidx.security.crypto)
   implementation(libs.androidx.webkit)
   implementation("androidx.documentfile:documentfile:1.1.0")
+  // Offline SVG parsing and raster export for Agent-generated artwork.
+  implementation("com.caverock:androidsvg-aar:1.4")
   implementation(libs.litertlm)
   // Pin the patched Guava Android artifact required by this LiteRT-LM release.
   implementation(libs.guava)
