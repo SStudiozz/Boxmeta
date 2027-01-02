@@ -56,7 +56,16 @@ def _is_protected_event(message):
     return not isinstance(message.get("content", ""), str)
 
 
-def compact_json(messages_json, query, cache_root, budget=4096):
+def count_tokens_json(messages_json, query=""):
+    """Count message plus pending-query tokens with the bundled CCE tokenizer."""
+    messages = json.loads(messages_json)
+    if not isinstance(messages, list) or any(not isinstance(item, dict) for item in messages):
+        raise ValueError("Conversation history must be a JSON array of message objects.")
+    query = query if isinstance(query, str) else ""
+    return _count_messages(messages) + (tokenizer.count(query) + 4 if query else 0)
+
+
+def compact_json(messages_json, query, cache_root, budget=4096, force=False):
     messages = json.loads(messages_json)
     if not isinstance(messages, list) or any(not isinstance(item, dict) for item in messages):
         raise ValueError("Conversation history must be a JSON array of message objects.")
@@ -87,6 +96,10 @@ def compact_json(messages_json, query, cache_root, budget=4096):
 
     query_tokens = tokenizer.count(query) + 4
     original_tokens = _count_messages(messages) + query_tokens
+    if force and original_tokens > 512:
+        # Manual compaction must work even below the automatic threshold. Aim just
+        # below the current size when the selected budget has not been reached.
+        budget = min(budget, original_tokens - 1)
     if original_tokens <= budget or len(ordinary_turns) < 2:
         return json.dumps(messages, ensure_ascii=False)
 
