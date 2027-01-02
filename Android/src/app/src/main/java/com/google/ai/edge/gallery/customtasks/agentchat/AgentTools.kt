@@ -16,6 +16,10 @@
 package com.google.ai.edge.gallery.customtasks.agentchat
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import com.caverock.androidsvg.SVG
+import java.io.ByteArrayOutputStream
 import android.util.Log
 import com.google.ai.edge.gallery.common.AgentAction
 import com.google.ai.edge.gallery.common.AskInfoAgentAction
@@ -345,6 +349,85 @@ class AgentTools() : ToolSet {
     } catch (error: Exception) {
       Log.w(TAG, "Could not create SVG artifact", error)
       mapOf("status" to "error", "error" to (error.message ?: "SVG generation failed."))
+    }
+  }
+
+  @Tool(
+    description = "Convert an existing self-contained SVG in the private /workspace into a PNG image offline. " +
+      "Use after createSvgArtifact when the user requests an image/raster export. " +
+      "The original SVG is preserved; the PNG is separately attached with image preview and Save action. " +
+      "Source paths must remain inside /workspace. Dimensions are limited to 2048x2048 and four megapixels."
+  )
+  fun convertSvgToPng(
+    @ToolParam(description = "Workspace-relative path to the source .svg file, for example projects/generated-svg/illustration.svg.")
+    sourcePath: String,
+    @ToolParam(description = "Output filename without a path or extension, using letters, numbers, hyphens or underscores.")
+    outputFilename: String,
+    @ToolParam(description = "Output image width in pixels, from 1 to 2048.")
+    width: Int,
+    @ToolParam(description = "Output image height in pixels, from 1 to 2048.")
+    height: Int,
+    @ToolParam(description = "Short description of the converted PNG image.")
+    description: String,
+  ): Map<String, String> {
+    if (!::context.isInitialized) {
+      return mapOf("status" to "error", "error" to "Agent context has not been initialized.")
+    }
+    var bitmap: Bitmap? = null
+    return try {
+      require(sourcePath.trim().endsWith(".svg", ignoreCase = true)) {
+        "The source file must have an .svg extension."
+      }
+      require(width in 1..2048 && height in 1..2048 && width.toLong() * height.toLong() <= 4_194_304L) {
+        "PNG dimensions must be at most 2048x2048 and no more than 4 megapixels."
+      }
+      val baseName = outputFilename.trim().removeSuffix(".png")
+      require(Regex("[A-Za-z0-9][A-Za-z0-9_-]{0,59}").matches(baseName)) {
+        "Output filename must contain 1-60 letters, numbers, hyphens or underscores."
+      }
+      val sourceFile = LinuxSandboxManager.workspaceArtifactFile(context, sourcePath)
+      require(sourceFile.length() in 1..(512L * 1024L)) {
+        "The source SVG must be between 1 byte and 512 KiB."
+      }
+      val svgText = sourceFile.readText(Charsets.UTF_8)
+      validateGeneratedSvg(svgText)
+
+      val svg = SVG.getFromString(svgText)
+      bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+      val picture = svg.renderToPicture(width, height)
+      Canvas(bitmap!!).drawPicture(picture)
+      val pngBytes = ByteArrayOutputStream().use { output ->
+        check(bitmap!!.compress(Bitmap.CompressFormat.PNG, 100, output)) {
+          "Android could not encode the PNG image."
+        }
+        output.toByteArray()
+      }
+      val relativePath = "projects/generated-svg/$baseName.png"
+      LinuxSandboxManager.writeWorkspaceFile(context, relativePath, pngBytes)
+      val artifact = describeWorkspaceArtifact(
+        context,
+        relativePath,
+        description.ifBlank { "PNG raster export of ${sourceFile.name}; the editable SVG is preserved." },
+      )
+      synchronized(artifactLock) {
+        pendingWorkspaceArtifacts.removeAll { it.relativePath == artifact.relativePath }
+        pendingWorkspaceArtifacts.add(artifact)
+      }
+      mapOf(
+        "status" to "attached",
+        "file_name" to artifact.fileName,
+        "workspace_path" to "/workspace/" + artifact.relativePath,
+        "size_bytes" to artifact.sizeBytes.toString(),
+        "width" to width.toString(),
+        "height" to height.toString(),
+        "source_svg" to "/workspace/" + sourcePath.trim().removePrefix("/workspace/"),
+        "message" to "PNG conversion completed offline. The original SVG remains editable.",
+      )
+    } catch (error: Exception) {
+      Log.w(TAG, "Could not convert SVG to PNG", error)
+      mapOf("status" to "error", "error" to (error.message ?: "SVG-to-PNG conversion failed."))
+    } finally {
+      bitmap?.recycle()
     }
   }
 
