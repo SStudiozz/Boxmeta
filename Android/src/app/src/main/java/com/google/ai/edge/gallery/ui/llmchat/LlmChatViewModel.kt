@@ -245,6 +245,7 @@ open class LlmChatViewModelBase() : ChatViewModel() {
   ) {
     val accelerator = model.getStringConfigValue(key = ConfigKeys.ACCELERATOR, defaultValue = "")
     viewModelScope.launch(Dispatchers.Default) {
+      val requestStartedAtNanos = System.nanoTime()
       setInProgress(true)
       setPreparing(true)
 
@@ -330,9 +331,8 @@ open class LlmChatViewModelBase() : ChatViewModel() {
         onError("Model initialization did not complete within 30 seconds.")
         return@launch
       }
-      delay(500)
-
-      // Run inference.
+      // Run inference immediately once the model is ready. The previous
+      // fixed 500 ms pause did not synchronize with any runtime state.
       val audioClips: MutableList<ByteArray> = mutableListOf()
       for (audioMessage in audioMessages) {
         audioClips.add(audioMessage.genByteArrayForWav())
@@ -430,6 +430,11 @@ open class LlmChatViewModelBase() : ChatViewModel() {
 
               if (firstRun) {
                 firstRun = false
+                Log.i(
+                  TAG,
+                  "Inference time to first callback: " +
+                    ((System.nanoTime() - requestStartedAtNanos) / 1_000_000) + " ms",
+                )
                 setPreparing(false)
                 onFirstToken(model)
               }
