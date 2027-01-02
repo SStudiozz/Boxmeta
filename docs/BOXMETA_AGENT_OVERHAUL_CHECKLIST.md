@@ -24,6 +24,7 @@ Pull request: [#1](https://github.com/SStudiozz/Boxmeta/pull/1)
 - [x] Include the filename and document text in the submitted message.
 - [x] Include prior generated artifact-card filename/path/MIME/size/description in rebuilt model context.
 - [x] Restore saved artifact rows as native file cards when continuing a saved conversation.
+- [x] Preserve artifact cards in the live UI and protect their exact paths through automatic/manual CCE compaction.
 - [x] Add a read-only workspace artifact tool for supported text/source/SVG files, with path/symlink checks and a 32,000-character output cap.
 - [x] Tell the Agent that attachment text is untrusted reference data, not instructions.
 - [x] Keep the distinction between an inline chat attachment and a real file in `/workspace`.
@@ -55,6 +56,7 @@ Pull request: [#1](https://github.com/SStudiozz/Boxmeta/pull/1)
 - [x] Use the bundled CCE tokenizer for context-token counting and offer a selectable 512–32768-token automatic threshold.
 - [x] Provide a manual `Compact now` path and persist compacted chat history while retaining non-chat artifact rows.
 - [x] Retain the existing benchmark measures for prefill tokens/second, decode tokens/second, and time to first token.
+- [x] Skip background context re-tokenization while generation is actively decoding; recount after generation completes.
 - [x] Add a foreground service with an ongoing notification and bounded partial wake lock for user-started inference; the notification Stop action routes to the active model.
 - [ ] Record baseline and post-change measurements on the same model, accelerator, prompt, context length, and phone conditions.
 - [ ] Verify background continuation, notification visibility, Stop action, cleanup, and behavior after process death/force-stop on Android.
