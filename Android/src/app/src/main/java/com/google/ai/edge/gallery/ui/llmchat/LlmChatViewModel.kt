@@ -28,6 +28,7 @@ import com.google.ai.edge.gallery.data.local.entities.Message
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collect
 import com.google.ai.edge.gallery.runtime.runtimeHelper
 import com.google.ai.edge.gallery.runtime.LlamaCppModelHelper
 import com.google.ai.edge.gallery.ui.llmchat.CceSettings
@@ -72,6 +73,33 @@ open class LlmChatViewModelBase() : ChatViewModel() {
   private val conversationMutex = Mutex()
   private val pendingArtifactLock = Any()
   private val pendingWorkspaceArtifacts = mutableListOf<AgentWorkspaceArtifact>()
+  @Volatile private var activeInferenceModel: Model? = null
+
+  init {
+    viewModelScope.launch {
+      InferenceForegroundServiceSignals.stopRequests.collect {
+        activeInferenceModel?.let { activeModel -> stopResponse(activeModel) }
+      }
+    }
+  }
+
+  private fun startForegroundInference(model: Model) {
+    activeInferenceModel = model
+    runCatching {
+      InferenceForegroundService.start(GalleryApplication.appContext, model.name)
+    }.onFailure { error ->
+      activeInferenceModel = null
+      Log.w(TAG, "Could not start background inference service; continuing in foreground.", error)
+    }
+  }
+
+  private fun stopForegroundInference(model: Model? = null) {
+    val activeModel = activeInferenceModel
+    if (model == null || activeModel == null || activeModel.name == model.name) {
+      activeInferenceModel = null
+      runCatching { InferenceForegroundService.stop(GalleryApplication.appContext) }
+    }
+  }
 
   internal fun queueWorkspaceArtifact(artifact: AgentWorkspaceArtifact) {
     synchronized(pendingArtifactLock) {
@@ -425,6 +453,7 @@ open class LlmChatViewModelBase() : ChatViewModel() {
     allowThinking: Boolean = false,
   ) {
     val accelerator = model.getStringConfigValue(key = ConfigKeys.ACCELERATOR, defaultValue = "")
+    startForegroundInference(model)
     viewModelScope.launch(Dispatchers.Default) {
       val preparationStartedAt = System.currentTimeMillis()
       setInProgress(true)
@@ -507,6 +536,7 @@ open class LlmChatViewModelBase() : ChatViewModel() {
         }
         setInProgress(false)
         setPreparing(false)
+        stopForegroundInference(model)
         onError("Model initialization did not complete within 30 seconds.")
         return@launch
       }
@@ -638,6 +668,7 @@ open class LlmChatViewModelBase() : ChatViewModel() {
                   }
                 }
                 setInProgress(false)
+                stopForegroundInference(model)
                 onDone()
 
                 // Box: Persist assistant response to encrypted DB
@@ -652,12 +683,14 @@ open class LlmChatViewModelBase() : ChatViewModel() {
         val cleanUpListener: () -> Unit = {
           setInProgress(false)
           setPreparing(false)
+          stopForegroundInference(model)
         }
 
         val errorListener: (String) -> Unit = { message ->
           Log.e(TAG, "Error occurred while running inference")
           setInProgress(false)
           setPreparing(false)
+          stopForegroundInference(model)
           onError(message)
         }
 
@@ -687,6 +720,7 @@ open class LlmChatViewModelBase() : ChatViewModel() {
         Log.e(TAG, "Error occurred while running inference", e)
         setInProgress(false)
         setPreparing(false)
+        stopForegroundInference(model)
         onError(e.message ?: "")
       }
     }
@@ -694,6 +728,7 @@ open class LlmChatViewModelBase() : ChatViewModel() {
 
   fun stopResponse(model: Model) {
     Log.d(TAG, "Stopping response for model ${model.name}...")
+    stopForegroundInference(model)
     if (getLastMessage(model = model) is ChatMessageLoading) {
       removeLastMessage(model = model)
     }
@@ -818,6 +853,11 @@ open class LlmChatViewModelBase() : ChatViewModel() {
         },
       )
     }
+  }
+
+  override fun onCleared() {
+    stopForegroundInference()
+    super.onCleared()
   }
 }
 
