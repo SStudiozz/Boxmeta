@@ -74,7 +74,7 @@ fun VideoPromptDirectorScreen(
       modifier = Modifier.fillMaxWidth(),
       enabled = downloadedModels.isNotEmpty() && !state.isPlanning,
     ) {
-      Text(selectedModel?.displayName?.ifBlank { selectedModel.name } ?: "No downloaded text models")
+      Text(selectedModel?.let { it.displayName.ifBlank { it.name } } ?: "No downloaded text models")
     }
     DropdownMenu(
       expanded = modelMenuExpanded,
@@ -146,7 +146,7 @@ fun VideoPromptDirectorScreen(
 
     if (initStatus == ModelInitializationStatusType.ERROR) {
       Text(
-        managerState.modelInitializationStatus[selectedModel?.name]?.error.orEmpty(),
+        selectedModel?.let { managerState.modelInitializationStatus[it.name]?.error }.orEmpty(),
         color = MaterialTheme.colorScheme.error,
       )
     }
@@ -158,7 +158,7 @@ fun VideoPromptDirectorScreen(
       HorizontalDivider()
       Text("Scene plan", style = MaterialTheme.typography.titleLarge)
       Text(
-        "${plan.scenes.size} scenes · ${plan.generatedDurationSeconds} seconds · generated with ${selectedModel?.displayName?.ifBlank { selectedModel.name } ?: "local model"}",
+        "${plan.scenes.size} scenes · ${plan.generatedDurationSeconds} seconds · generated with ${selectedModel?.let { it.displayName.ifBlank { it.name } } ?: "local model"}",
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
       )
