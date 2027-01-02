@@ -271,6 +271,9 @@ export class DrishyaWeb {
   }
 
   async encode(text) {
+    const untruncated = this.tok(text, { truncation: false });
+    const tokenCount = untruncated.input_ids.data.length;
+    if (tokenCount > L) throw new Error("Prompt is " + tokenCount + " tokens; Drishya Tiny accepts at most " + L + ". Shorten this scene prompt.");
     const e = this.tok(text, { padding: "max_length", max_length: L, truncation: true });
     const ids = BigInt64Array.from(e.input_ids.data, (v) => BigInt(v));
     const am = BigInt64Array.from(e.attention_mask.data, (v) => BigInt(v));
