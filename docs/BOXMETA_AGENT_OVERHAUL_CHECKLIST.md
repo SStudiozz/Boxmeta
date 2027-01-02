@@ -75,6 +75,16 @@ Pull request: [#1](https://github.com/SStudiozz/Boxmeta/pull/1)
 - [x] Preserve the original editable SVG and attach the PNG as a separate image artifact.
 - [ ] Verify generated SVG preview, PNG conversion, image preview, and Save actions on Android.
 
+## Add-on: Triple-tap inference diagnostics
+
+- [x] Triple-tap an assistant text bubble to open the diagnostics popup.
+- [x] Capture prompt/output token counts using the bundled CCE tokenizer after decoding.
+- [x] Show time to first callback, estimated prompt TPS, generation TPS, generation duration and total inference duration.
+- [x] Show preparation/CCE timing, model/runtime/accelerator, input/output size, Android version, device model and RAM snapshot.
+- [x] Copy the diagnostic report from the popup.
+- [ ] Pass Android compilation and verify the gesture/popup on-device.
+- [ ] Persist diagnostics across saved-chat reloads (currently captured for responses generated in the current session only).
+
 ## Verification still required
 
 - [ ] Latest GitHub Actions Android/native build completes successfully.
