@@ -95,6 +95,57 @@ class AgentTools() : ToolSet {
       pendingWorkspaceArtifacts.toList().also { pendingWorkspaceArtifacts.clear() }
     }
 
+  @Tool(
+    description = "Read the contents of a text file explicitly attached as a workspace artifact in this chat. " +
+      "Use the exact /workspace path from the artifact card or conversation context before editing a previously attached project file. " +
+      "Read-only: does not execute the file. Restricted to regular text/source/SVG files inside /workspace; symlinks and binary files are rejected. " +
+      "Content is capped at 32,000 characters."
+  )
+  fun readWorkspaceArtifact(
+    @ToolParam(description = "Exact workspace-relative path from the attached file card, for example projects/output/game.js.")
+    path: String,
+  ): Map<String, String> {
+    if (!::context.isInitialized || !LinuxSandboxManager.isInstalled(context)) {
+      return mapOf("status" to "error", "error" to "The Agent Linux workspace is not installed.")
+    }
+    return try {
+      val file = LinuxSandboxManager.workspaceArtifactFile(context, path)
+      val textExtensions = setOf(
+        "txt", "text", "md", "markdown", "json", "csv", "xml", "html", "htm",
+        "py", "js", "mjs", "cjs", "ts", "tsx", "jsx", "kt", "kts", "java",
+        "c", "cc", "cpp", "h", "hpp", "rs", "go", "swift", "css", "scss",
+        "yaml", "yml", "toml", "sh", "log", "sql", "gradle", "properties",
+        "ini", "cfg", "svg",
+      )
+      require(file.extension.lowercase() in textExtensions) {
+        "This artifact is not a supported text file. Image/PDF/binary artifacts cannot be read as text."
+      }
+      require(file.length() in 1..(256L * 1024L)) {
+        "Text artifact must be between 1 byte and 256 KiB. Use an approved Linux command for larger files."
+      }
+      val bytes = file.readBytes()
+      require(bytes.none { it == 0.toByte() }) { "This appears to be a binary file, not UTF-8 text." }
+      val decoded = bytes.toString(Charsets.UTF_8)
+      val truncated = decoded.length > 32_000
+      val content = if (truncated) {
+        decoded.take(31_940) + "\n\n[Content truncated at 32,000 characters]"
+      } else {
+        decoded
+      }
+      mapOf(
+        "status" to "read",
+        "file_name" to file.name,
+        "workspace_path" to "/workspace/" + path.trim().removePrefix("/workspace/"),
+        "size_bytes" to file.length().toString(),
+        "truncated" to truncated.toString(),
+        "content" to content,
+      )
+    } catch (error: Exception) {
+      Log.w(TAG, "Could not read workspace artifact", error)
+      mapOf("status" to "error", "error" to (error.message ?: "Unable to read this workspace artifact."))
+    }
+  }
+
   /** Loads skill. */
   @Tool(description = "Loads a skill.")
   fun loadSkill(
