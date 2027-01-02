@@ -475,6 +475,8 @@ fun ChatPanel(
                       if (message is ChatMessageText && showDebugDialog) {
                         InferenceDebugDialog(
                           stats = message.debugStats,
+                          fallbackLatencyMs = message.latencyMs,
+                          responseCharacters = message.content.length,
                           onDismiss = { showDebugDialog = false },
                           onCopy = { diagnostics ->
                             clipboardManager.setText(AnnotatedString(diagnostics))
