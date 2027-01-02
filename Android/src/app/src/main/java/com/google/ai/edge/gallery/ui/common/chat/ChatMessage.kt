@@ -157,6 +157,12 @@ data class InferenceDebugStats(
   val compactionMs: Long,
   val promptTokensPerSecond: Double,
   val generationTokensPerSecond: Double,
+  val inputCharacters: Int,
+  val outputCharacters: Int,
+  val deviceName: String,
+  val androidVersion: String,
+  val availableRamMb: Long,
+  val totalRamMb: Long,
   val measuredAtEpochMs: Long = System.currentTimeMillis(),
 )
 
