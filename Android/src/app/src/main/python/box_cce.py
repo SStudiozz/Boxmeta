@@ -16,7 +16,7 @@ _SENTENCE_BOUNDARY = re.compile(r"(?<=[.!?])\s+")
 _MAX_PRESERVED_FACTS = 32
 _MAX_FACT_CHARS = 600
 _TOOL_EVENT_KEYS = frozenset(
-    {"tool_calls", "function_call", "tool_call_id", "function_call_id"}
+    {"tool_calls", "function_call", "tool_call_id", "function_call_id", "workspace_artifact_ref"}
 )
 
 
