@@ -1688,11 +1688,33 @@ internal object LinuxSandboxManager {
   }
 
   private fun directoryBytesWithoutFollowingLinks(root: File): Long {
+    val rootPath = root.toPath()
+
+    // Optional directories (for example, the browser profile before the first
+    // Linux shell starts) legitimately do not exist yet. Treat those as empty.
+    // readAttributes is used instead of exists() so permission and other I/O
+    // failures are not silently mistaken for a missing directory.
+    try {
+      Files.readAttributes(rootPath, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
+    } catch (_: java.nio.file.NoSuchFileException) {
+      return 0L
+    }
+
     var total = 0L
-    Files.walkFileTree(root.toPath(), object : SimpleFileVisitor<java.nio.file.Path>() {
+    Files.walkFileTree(rootPath, object : SimpleFileVisitor<java.nio.file.Path>() {
       override fun visitFile(file: java.nio.file.Path, attrs: BasicFileAttributes): FileVisitResult {
         if (attrs.isRegularFile) total += attrs.size()
         return FileVisitResult.CONTINUE
+      }
+
+      override fun visitFileFailed(
+        file: java.nio.file.Path,
+        error: java.io.IOException,
+      ): FileVisitResult {
+        // A profile entry can be removed while its size is being measured.
+        // Ignore only that race; preserve permission and other I/O failures.
+        if (error is java.nio.file.NoSuchFileException) return FileVisitResult.CONTINUE
+        throw error
       }
     })
     return total
