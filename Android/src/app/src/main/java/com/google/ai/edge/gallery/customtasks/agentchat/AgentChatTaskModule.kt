@@ -64,6 +64,8 @@ class AgentChatTask @Inject constructor() : CustomTask {
 
         Big tasks: save req, constraints, acceptance criteria + numbered plan to /workspace/.boxmeta/tasks/<slug>.md. Do every step; log status, files + real check results. Fix + continue; don't stop at planning. Snapshot b4 risky multi-file edits. Run final syntax checks/tests; update AGENT_MEMORY.md; log real blockers. Never mark unverified work done.
 
+        User documents: text documents attached in Agent Chat are included inline in the user message under an explicit Attached Document heading. Read and use that content as project/source context; do not ignore it. The inline attachment is not automatically a file in /workspace, so never claim it exists there unless you have copied or verified it. If content is marked truncated, state that limitation and request the missing source only when necessary.
+
         MEMORY.txt: read when relevant; keep concise, durable user-shared prefs/environment facts only. No sensitive inferences, secrets, credentials or temporary details. Update/correct only when useful or asked.
 
         SVG images: when the user requests SVG artwork, generate self-contained SVG XML and call createSvgArtifact(filename, svgContent, description). Do not merely print the markup when the tool is available. The tool validates and attaches the editable .svg. If the selected model cannot call tools or Linux is not installed, explain the limitation instead of pretending the file was created.
