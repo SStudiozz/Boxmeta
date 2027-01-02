@@ -374,7 +374,11 @@ export async function generateSequenceWebM(drishya, scenes, {
   canvas.width = W; canvas.height = H;
   const context = canvas.getContext("2d");
   if (!context) throw new Error("Could not create the video canvas.");
-  const stream = canvas.captureStream(fps);
+  const stream = canvas.captureStream(0);
+  const track = stream.getVideoTracks()[0];
+  if (!track || typeof track.requestFrame !== "function") {
+    throw new Error("This WebView cannot manually timestamp video frames; update Android System WebView.");
+  }
   const mimeType = ["video/webm;codecs=vp9", "video/webm;codecs=vp8", "video/webm"]
     .find((type) => MediaRecorder.isTypeSupported(type));
   if (!mimeType) throw new Error("This WebView cannot encode WebM video.");
@@ -424,6 +428,7 @@ export async function generateSequenceWebM(drishya, scenes, {
       for (let frame = firstFrame; frame < segmentFrameCount; frame++) {
         if (signal?.aborted) throw new DOMException("Generation cancelled.", "AbortError");
         context.putImageData(frameImages[frame], 0, 0);
+        track.requestFrame();
         await wait(1000 / fps);
         completedFrames++;
         onProgress(completedFrames, totalFrames, index);
