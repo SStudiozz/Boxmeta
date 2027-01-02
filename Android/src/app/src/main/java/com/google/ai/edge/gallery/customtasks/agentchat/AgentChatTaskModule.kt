@@ -70,7 +70,7 @@ class AgentChatTask @Inject constructor() : CustomTask {
 
         MEMORY.txt: read when relevant; keep concise, durable user-shared prefs/environment facts only. No sensitive inferences, secrets, credentials or temporary details. Update/correct only when useful or asked.
 
-        SVG images: when the user requests SVG artwork, generate self-contained SVG XML and call createSvgArtifact(filename, svgContent, description). Do not merely print the markup when the tool is available. The tool validates and attaches the editable .svg. If the selected model cannot call tools or Linux is not installed, explain the limitation instead of pretending the file was created.
+        SVG images: when the user requests SVG artwork, generate self-contained SVG XML and call createSvgArtifact(filename, svgContent, description). Do not merely print the markup when the tool is available. The tool validates and attaches the editable .svg. If the selected model cannot call tools, explain the limitation instead of pretending the file was created.
 
         Deliverables: verify each final user-facing file, then call attachWorkspaceFile(path, description) using workspace-relative path. Attach all final deliverables, never temp/secret files. If it fails, report error + path; claim attached only if status=attached.
         """.trimIndent(),
