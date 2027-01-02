@@ -170,7 +170,9 @@ export async function prepareImage(source) {
 }
 
 function tagWebGpuExecutionError(error) {
-  const tagged = error instanceof Error ? error : new Error(String(error));
+  const tagged = new Error(error?.message || String(error));
+  tagged.name = error?.name || "WebGpuExecutionError";
+  tagged.cause = error;
   tagged.drishyaWebGpuError = true;
   return tagged;
 }
@@ -340,7 +342,14 @@ export class DrishyaWeb {
     }
     pin(x);
     const d0 = performance.now();
-    const fr = (await this.dec.run({ z: new ort.Tensor("float32", x, [1, C, T, S, S]) })).frames.data;
+    let decoded;
+    try {
+      decoded = await this.dec.run({ z: new ort.Tensor("float32", x, [1, C, T, S, S]) });
+    } catch (error) {
+      if (this.webgpu) throw tagWebGpuExecutionError(error);
+      throw error;
+    }
+    const fr = decoded.frames.data;
     const frames = new Uint8Array(fr.length);
     for (let j = 0; j < fr.length; j++) frames[j] = Math.min(255, Math.max(0, Math.round(fr[j])));
     const decodeMs = performance.now() - d0;
