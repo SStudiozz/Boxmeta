@@ -153,6 +153,7 @@ open class LlmChatViewModelBase() : ChatViewModel() {
           is ChatMessageArtifact -> put(
             JSONObject()
               .put("role", "assistant")
+              .put("workspace_artifact_ref", true)
               .put(
                 "content",
                 "Attached workspace artifact card (file exists in /workspace): " +
