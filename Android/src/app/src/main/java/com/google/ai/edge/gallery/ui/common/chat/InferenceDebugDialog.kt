@@ -21,6 +21,8 @@ import java.util.Locale
 @Composable
 fun InferenceDebugDialog(
   stats: InferenceDebugStats?,
+  fallbackLatencyMs: Float = -1f,
+  responseCharacters: Int = 0,
   onDismiss: () -> Unit,
   onCopy: (String) -> Unit,
 ) {
@@ -51,7 +53,14 @@ fun InferenceDebugDialog(
     title = { Text("Inference diagnostics") },
     text = {
       if (stats == null) {
-        Text(diagnostics, style = MaterialTheme.typography.bodyMedium)
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+          Text(diagnostics, style = MaterialTheme.typography.bodyMedium)
+          DiagnosticRow(
+            "Recorded response latency",
+            if (fallbackLatencyMs >= 0f) "${fallbackLatencyMs.toLong()} ms" else "Unavailable",
+          )
+          DiagnosticRow("Response characters", formatCount(responseCharacters))
+        }
       } else {
         Column(
           modifier = Modifier.fillMaxWidth().heightIn(max = 460.dp).verticalScroll(rememberScrollState()),
