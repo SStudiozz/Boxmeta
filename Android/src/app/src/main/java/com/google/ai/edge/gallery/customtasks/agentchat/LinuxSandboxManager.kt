@@ -105,8 +105,10 @@ internal object LinuxSandboxManager {
       require(!relative.isAbsolute && relative.toString().isNotBlank() && !relative.startsWith("..")) {
         "The output path must stay inside /workspace."
       }
-      val root = workspace(context).canonicalFile.toPath()
-      check(Files.isDirectory(root)) { "The Linux workspace does not exist." }
+      val workspaceRoot = workspace(context)
+      check(workspaceRoot.exists() || workspaceRoot.mkdirs()) { "Cannot create the private workspace directory." }
+      val root = workspaceRoot.canonicalFile.toPath()
+      check(Files.isDirectory(root)) { "The private workspace directory is unavailable." }
       val target = root.resolve(relative).normalize()
       require(target.startsWith(root) && target != root) { "The output path escapes /workspace." }
 
