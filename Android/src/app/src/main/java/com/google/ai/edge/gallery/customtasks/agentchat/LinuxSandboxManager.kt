@@ -979,9 +979,9 @@ internal object LinuxSandboxManager {
         echo "Workspace: ${'$'}ROOT"
         du -sh "${'$'}ROOT" 2>/dev/null || true
         echo "Configured Linux resource limits:"
-        cat "\${'$'}ROOT/.boxmeta/resource-limits" 2>/dev/null || echo "Resource settings are applied when the shell starts."
+        cat "${'$'}ROOT/.boxmeta/resource-limits" 2>/dev/null || echo "Resource settings are applied when the shell starts."
         echo "Resource diagnostics:"
-        cat "\${'$'}ROOT/.boxmeta/resource-limits" 2>/dev/null || true
+        cat "${'$'}ROOT/.boxmeta/resource-limits" 2>/dev/null || true
         echo "CPU: a single selected logical CPU where Android taskset is available."
         echo "Browser: ARM64 Chromium Headless Shell with localhost-only DevTools Protocol; install from the Linux panel."
         ;;
