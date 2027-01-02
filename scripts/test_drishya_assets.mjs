@@ -49,7 +49,7 @@ const requiredPage = [
   "BoxmetaExport.appendBase64",
   "window.BoxmetaExport.setKeepScreenOn(true)",
   "CC BY-NC 4.0",
-  "Non-commercial use only",
+  "non-commercial use only",
   'stage==="assemble"',
 ];
 for (const token of requiredPage) {
