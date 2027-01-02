@@ -33,9 +33,10 @@ const requiredRuntime = [
   "navigator.gpu.requestAdapter",
   "switchToWasmFallback",
   "generateSequenceWebM",
+  "indexedDB.open(",
+  "frameStoreRequest",
+  "imageDataToBlob",
   "track.requestFrame()",
-  "recordWebMFromBlobs",
-  "frameBlobs.push",
   "tagWebGpuExecutionError",
   "this.tok(text, { truncation: false })",
 ];
@@ -59,11 +60,17 @@ for (const token of requiredPage) {
 const sequenceStart = runtime.indexOf("export async function generateSequenceWebM(");
 if (sequenceStart < 0) throw new Error("The chained generation pipeline is missing.");
 const sequence = runtime.slice(sequenceStart);
-if (!sequence.includes("await recordWebMFromBlobs(frameBlobs")) {
-  throw new Error("Generated frames are not assembled into a continuous fixed-rate WebM.");
+const inferenceLoop = sequence.indexOf("// Phase 1: expensive inference");
+const assemblyPhase = sequence.indexOf("// Phase 2: encode the final video");
+const streamStart = sequence.indexOf("stream = canvas.captureStream(0)");
+if (inferenceLoop < 0 || assemblyPhase < 0 || streamStart < assemblyPhase) {
+  throw new Error("The final WebM must be recorded only after all model inference is finished.");
 }
-if (sequence.includes("const stream = canvas.captureStream(0)")) {
-  throw new Error("The sequence generator must not record while the model is still generating.");
+if (!sequence.includes('frameStoreRequest(db, "readonly"')) {
+  throw new Error("The final assembly must stream compressed frames from temporary storage.");
+}
+if (!sequence.includes('onProgress(totalFrames + encodedFrames, totalFrames * 2, index, "assemble")')) {
+  throw new Error("The final assembly progress callback is missing.");
 }
 
 console.log("Drishya browser integration contract: OK");
