@@ -2,9 +2,10 @@ package com.google.ai.edge.gallery.ui.llmchat
 
 import android.content.Context
 import android.util.Log
-import com.chaquo.python.AndroidPlatform
+import com.chaquo.python.android.AndroidPlatform
 import com.chaquo.python.Python
 import org.json.JSONArray
+import java.util.concurrent.CancellationException
 
 /** Bridge to the bundled upstream Context Compression Engine. */
 object CceCompactor {

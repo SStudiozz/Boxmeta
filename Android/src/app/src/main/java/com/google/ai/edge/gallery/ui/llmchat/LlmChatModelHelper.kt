@@ -292,6 +292,7 @@ object LlmChatModelHelper : LlmModelHelper {
     }
   }
 
+  @OptIn(ExperimentalApi::class)
   override fun runInference(
     model: Model,
     input: String,
