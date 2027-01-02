@@ -384,6 +384,28 @@ fun SettingsDialog(
                 },
               )
             }
+
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.SpaceBetween,
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              Column(modifier = Modifier.weight(1f)) {
+                Text("Q8 KV cache", style = MaterialTheme.typography.bodyMedium)
+                Text(
+                  "Use 8-bit key/value cache to reduce memory use. May affect speed or output slightly.",
+                  style = MaterialTheme.typography.bodySmall,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+              }
+              androidx.compose.material3.Switch(
+                checked = ggufSettings.useQ8KvCache,
+                onCheckedChange = {
+                  ggufSettings = ggufSettings.copy(useQ8KvCache = it)
+                  GgufRuntimeSettingsStore.save(context, ggufSettings)
+                },
+              )
+            }
           }
 
           // Automatic conversation compaction threshold.
