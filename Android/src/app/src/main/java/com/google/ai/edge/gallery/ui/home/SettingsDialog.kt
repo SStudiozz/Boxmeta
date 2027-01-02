@@ -825,12 +825,8 @@ private fun BiometricEncryptionSection(context: Context) {
             text = {
                 Text(
                     "Your database key will be encrypted with your biometrics. " +
-                    "If you change or remove your biometrics, you will lose access to your chat history.
-
-" +
-                    "Biometric lock will be disabled automatically (database encryption already protects app access).
-
-" +
+                    "If you change or remove your biometrics, you will lose access to your chat history.\n\n" +
+                    "Biometric lock will be disabled automatically (database encryption already protects app access).\n\n" +
                     "Export important chats before enabling."
                 )
             },
