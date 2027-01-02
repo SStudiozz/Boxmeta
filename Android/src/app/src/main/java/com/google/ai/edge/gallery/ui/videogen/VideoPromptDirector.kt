@@ -86,16 +86,16 @@ Requested total duration: $duration seconds.
     val scenes = root.getAsJsonArray("scenes")
       ?: throw IllegalArgumentException("The local planner response is missing the scenes array.")
     require(scenes.size() == expectedCount) {
-      "The local planner returned \${scenes.size()} scenes; expected $expectedCount. Try again."
+      "The local planner returned ${scenes.size()} scenes; expected $expectedCount. Try again."
     }
     return scenes.mapIndexed { index, element ->
       require(element.isJsonPrimitive && element.asJsonPrimitive.isString) {
-        "Scene \${index + 1} is not a text prompt."
+        "Scene ${index + 1} is not a text prompt."
       }
       val prompt = element.asString.trim().replace(Regex("\\s+"), " ")
-      require(prompt.isNotEmpty()) { "Scene \${index + 1} is empty." }
+      require(prompt.isNotEmpty()) { "Scene ${index + 1} is empty." }
       require(prompt.split(' ').size <= maxPromptWords) {
-        "Scene \${index + 1} is too long. Each scene must be at most $maxPromptWords words."
+        "Scene ${index + 1} is too long. Each scene must be at most $maxPromptWords words."
       }
       prompt
     }
