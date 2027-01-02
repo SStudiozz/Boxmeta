@@ -182,9 +182,12 @@ open class LlmChatViewModelBase() : ChatViewModel() {
           timestamp = timestampBase + index,
         )
       }
+      val retainedRows = preservedRows.mapIndexed { index, row ->
+        row.copy(timestamp = timestampBase + rewrittenRows.size + index)
+      }
       chatRepository.replaceMessagesForConversation(
         conversationId,
-        (rewrittenRows + preservedRows).sortedBy { it.timestamp },
+        rewrittenRows + retainedRows,
       )
     }
     return CceCompactor.countTokens(GalleryApplication.appContext, buildContextHistoryJson(model))
