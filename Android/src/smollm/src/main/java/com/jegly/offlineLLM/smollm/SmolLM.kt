@@ -36,6 +36,7 @@ class SmolLM {
         val numThreadsBatch: Int = 6,
         val useMmap: Boolean = true,
         val useMlock: Boolean = false,
+        val useQ8KvCache: Boolean = false,
         val cacheDirectory: String? = null,
         val persistentCacheNamespace: String? = null,
     )
@@ -75,6 +76,7 @@ class SmolLM {
                     params.numThreadsBatch,
                     params.useMmap,
                     params.useMlock,
+                    params.useQ8KvCache,
                     params.cacheDirectory ?: "",
                 )
                 check(loadedPointer != 0L) { "Native llama.cpp returned an empty model handle" }
@@ -217,7 +219,7 @@ class SmolLM {
         modelPath: String, minP: Float, temperature: Float, topP: Float, topK: Int,
         repeatPenalty: Float, storeChats: Boolean, contextSize: Long, maxBatchSize: Int,
         nGpuLayers: Int, chatTemplate: String, nThreads: Int, nThreadsBatch: Int,
-        useMmap: Boolean, useMlock: Boolean, cacheDirectory: String
+        useMmap: Boolean, useMlock: Boolean, useQ8KvCache: Boolean, cacheDirectory: String
     ): Long
 
     private external fun addChatMessage(modelPtr: Long, message: String, role: String)
