@@ -17,6 +17,7 @@
 package com.google.ai.edge.gallery.ui.common.chat
 
 import android.graphics.Bitmap
+import android.os.SystemClock
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.VisibilityThreshold
@@ -27,6 +28,7 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
@@ -78,6 +80,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
@@ -276,6 +279,7 @@ fun ChatPanel(
           itemsIndexed(messages) { index, message ->
             val imageHistoryCurIndex = remember { mutableIntStateOf(0) }
             var showCopyButton by remember { mutableStateOf(false) }
+            var showDebugDialog by remember { mutableStateOf(false) }
             var hAlign: Alignment.Horizontal = Alignment.End
             var backgroundColor: Color = MaterialTheme.customColors.userBubbleBgColor
             var hardCornerAtLeftOrRight = false
@@ -382,13 +386,27 @@ fun ChatPanel(
                     messageBubbleModifier = messageBubbleModifier.background(backgroundColor)
                   }
                   if (message is ChatMessageText && message.side == ChatSide.AGENT) {
-                    messageBubbleModifier = messageBubbleModifier.combinedClickable(
-                      onClick = { showCopyButton = false },
-                      onLongClick = {
-                        showCopyButton = true
-                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                      },
-                    )
+                    messageBubbleModifier = messageBubbleModifier.pointerInput(message) {
+                      var tapCount = 0
+                      var lastTapAt = 0L
+                      detectTapGestures(
+                        onTap = {
+                          val now = SystemClock.uptimeMillis()
+                          tapCount = if (now - lastTapAt <= 500L) tapCount + 1 else 1
+                          lastTapAt = now
+                          showCopyButton = false
+                          if (tapCount >= 3) {
+                            tapCount = 0
+                            showDebugDialog = true
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                          }
+                        },
+                        onLongPress = {
+                          showCopyButton = true
+                          haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        },
+                      )
+                    }
                   }
                   Box(modifier = messageBubbleModifier) {
                     when (message) {
@@ -456,6 +474,16 @@ fun ChatPanel(
                       horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                       LatencyText(message = message)
+                      if (message is ChatMessageText && showDebugDialog) {
+                        InferenceDebugDialog(
+                          stats = message.debugStats,
+                          onDismiss = { showDebugDialog = false },
+                          onCopy = { diagnostics ->
+                            clipboardManager.setText(AnnotatedString(diagnostics))
+                            scope.launch { snackbarHostState.showSnackbar("Diagnostics copied") }
+                          },
+                        )
+                      }
                       if (message is ChatMessageText && message.content.isNotEmpty() && !uiState.inProgress && showCopyButton) {
                         MessageActionButton(
                           label = "Copy",
