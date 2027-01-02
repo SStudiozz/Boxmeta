@@ -138,14 +138,33 @@ open class LlmChatViewModelBase() : ChatViewModel() {
   /** Build the text transcript used by CCE and the runtime cache. */
   private fun buildContextHistoryJson(model: Model): String {
     val messages = _uiState.value.messagesByModel[model.name].orEmpty()
-      .filterIsInstance<ChatMessageText>()
     return JSONArray().apply {
       val systemPrompt = _currentSystemPrompt.value
-      if (systemPrompt.isNotBlank()) put(JSONObject().put("role", "system").put("content", systemPrompt))
+      if (systemPrompt.isNotBlank()) {
+        put(JSONObject().put("role", "system").put("content", systemPrompt))
+      }
       messages.forEach { message ->
-        put(JSONObject()
-          .put("role", if (message.side == ChatSide.USER) "user" else "assistant")
-          .put("content", message.content))
+        when (message) {
+          is ChatMessageText -> put(
+            JSONObject()
+              .put("role", if (message.side == ChatSide.USER) "user" else "assistant")
+              .put("content", message.content)
+          )
+          is ChatMessageArtifact -> put(
+            JSONObject()
+              .put("role", "assistant")
+              .put(
+                "content",
+                "Attached workspace artifact card (file exists in /workspace): " +
+                  "name=${message.fileName}; path=/workspace/${message.relativePath}; " +
+                  "mime=${message.mimeType}; size_bytes=${message.sizeBytes}; " +
+                  "description=${message.description}. " +
+                  "Use readWorkspaceArtifact with this exact path to inspect supported text files before editing. " +
+                  "Do not assume a file's contents from its name or description."
+              )
+          )
+          else -> Unit
+        }
       }
     }.toString()
   }
