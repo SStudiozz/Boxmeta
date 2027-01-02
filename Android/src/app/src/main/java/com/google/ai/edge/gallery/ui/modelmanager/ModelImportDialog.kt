@@ -170,36 +170,36 @@ fun ModelImportDialog(
               it.key == ConfigKeys.COMPATIBLE_ACCELERATORS
           }
         !isMobileMoE -> IMPORT_CONFIGS_LLM
-        else -> {
-        IMPORT_CONFIGS_LLM
-          .filterNot {
-            it.key == ConfigKeys.DEFAULT_TOPK ||
-              it.key == ConfigKeys.DEFAULT_TOPP ||
-              it.key == ConfigKeys.SUPPORT_IMAGE ||
-              it.key == ConfigKeys.SUPPORT_AUDIO ||
-              it.key == ConfigKeys.SUPPORT_MOBILE_ACTIONS ||
-              it.key == ConfigKeys.SUPPORT_THINKING
-          }
-          .map { config ->
-            when (config.key) {
-              ConfigKeys.COMPATIBLE_ACCELERATORS ->
-                SegmentedButtonConfig(
-                  key = ConfigKeys.COMPATIBLE_ACCELERATORS,
-                  defaultValue = Accelerator.CPU.label,
-                  options = listOf(Accelerator.CPU.label),
-                  allowMultiple = true,
-                )
-              ConfigKeys.DEFAULT_TEMPERATURE ->
-                NumberSliderConfig(
-                  key = ConfigKeys.DEFAULT_TEMPERATURE,
-                  sliderMin = 0f,
-                  sliderMax = 1f,
-                  defaultValue = DEFAULT_TEMPERATURE.coerceIn(0f, 1f),
-                  valueType = ValueType.FLOAT,
-                )
-              else -> config
+        else ->
+          IMPORT_CONFIGS_LLM
+            .filterNot {
+              it.key == ConfigKeys.DEFAULT_TOPK ||
+                it.key == ConfigKeys.DEFAULT_TOPP ||
+                it.key == ConfigKeys.SUPPORT_IMAGE ||
+                it.key == ConfigKeys.SUPPORT_AUDIO ||
+                it.key == ConfigKeys.SUPPORT_MOBILE_ACTIONS ||
+                it.key == ConfigKeys.SUPPORT_THINKING
             }
-          }
+            .map { config ->
+              when (config.key) {
+                ConfigKeys.COMPATIBLE_ACCELERATORS ->
+                  SegmentedButtonConfig(
+                    key = ConfigKeys.COMPATIBLE_ACCELERATORS,
+                    defaultValue = Accelerator.CPU.label,
+                    options = listOf(Accelerator.CPU.label),
+                    allowMultiple = true,
+                  )
+                ConfigKeys.DEFAULT_TEMPERATURE ->
+                  NumberSliderConfig(
+                    key = ConfigKeys.DEFAULT_TEMPERATURE,
+                    sliderMin = 0f,
+                    sliderMax = 1f,
+                    defaultValue = DEFAULT_TEMPERATURE.coerceIn(0f, 1f),
+                    valueType = ValueType.FLOAT,
+                  )
+                else -> config
+              }
+            }
       }
     }
 
