@@ -20,7 +20,8 @@ video{width:100%;max-height:60vh;background:#000;border-radius:10px}
 </head>
 <body>
 <h2>Drishya Tiny · local video generation</h2>
-<p>Runs on this device. The model downloads once into this WebView's local cache. No prompt or generated frame is uploaded.</p>
+<p>Runs on this device. The model downloads once into this WebView's local cache. Prompts and generated frames stay on this device.</p>
+  <p class="muted">Drishya Tiny model weights are CC BY-NC 4.0 (non-commercial use only). The generator includes an AI-generated label and must retain the model attribution. The 665 MiB weights can require substantially more free RAM while loading and generating; WebGPU availability does not guarantee the model will fit on every phone. <a href="https://huggingface.co/udgamlabs/Drishya-Tiny">Model card and terms</a>.</p>
 <div class="card">
   <div class="row"><strong>Backend</strong><span id="backend" class="muted">Checking WebGPU / WASM…</span></div>
   <div class="row"><strong>Model data</strong><span id="total" class="muted">~665 MB plus tokenizer/runtime</span></div>
@@ -100,12 +101,17 @@ $("generate").onclick=async()=>{
   controller=new AbortController();$("generate").disabled=true;$("cancel").disabled=false;
   $("resultCard").hidden=true;$("generationProgress").value=0;
   const seed=Number($("seed").value)>>>0,steps=Number($("steps").value);
-  const totalFrames=scenes.reduce((sum,s)=>sum+Math.ceil(Number(s.durationSeconds||2)*8)+1,0);
   if(window.BoxmetaExport?.setKeepScreenOn)window.BoxmetaExport.setKeepScreenOn(true);
   try {
     const result=await generateSequenceWebM(runtime,scenes,{
       steps,seed,signal:controller.signal,
-      onProgress:(done,total,scene)=>{$("generationProgress").value=100*done/total;$("progressText").textContent="Encoding segment "+(scene+1)+" · "+done+" / "+total+" output frames";},
+      onProgress:(done,total,scene,stage)=>{
+        $("generationProgress").value=100*done/total;
+        $("progressText").textContent=stage==="assemble"
+          ? "Assembling final video · "+done+" / "+total+" frames"
+          : "Encoding segment "+(scene+1)+" · "+done+" / "+total+" frames";
+      },
+      onAssemble:(frameCount)=>{$("progressText").textContent="All "+scenes.length+" segments generated. Assembling "+frameCount+" frames into a continuous WebM…";},
       onStep:(scene,step,count,ms)=>{$("progressText").textContent="Scene "+(scene+1)+"/"+scenes.length+" · diffusion step "+step+"/"+count+" · "+(ms/1000).toFixed(1)+"s";},
       onScene:(done,total,timing,backend)=>{$("progressText").textContent="Finished segment "+done+"/"+total+" · "+backend+" · "+(timing.totalMs/1000).toFixed(1)+"s inference";},
     });
@@ -113,7 +119,7 @@ $("generate").onclick=async()=>{
     if(outputUrl)URL.revokeObjectURL(outputUrl);
     outputUrl=URL.createObjectURL(outputBlob);
     $("preview").src=outputUrl;$("resultCard").hidden=false;
-    $("resultMeta").textContent=scenes.length+" segments · "+steps+" steps each · "+result.backend+" · "+(result.blob.size/1048576).toFixed(1)+" MiB WebM";
+    $("resultMeta").textContent=scenes.length+" segments · "+(result.frames/8).toFixed(1)+"s · "+steps+" steps each · "+result.backend+" · "+(result.blob.size/1048576).toFixed(1)+" MiB WebM";
     $("progressText").textContent="Complete. Video generated locally.";
   } catch(e) {
     $("progressText").textContent=(e.name==="AbortError"?"Cancelled: ":"Generation failed: ")+(e.message||e);
